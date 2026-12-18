@@ -57,7 +57,16 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: npm audit --omit=dev --audit-level=high
+      # TODO(#518): drop the ignore once the prisma/effect advisory is resolved
+      - name: npm audit (ignoring prisma/effect chain)
+        run: |
+          npm audit --omit=dev --json | jq -e '
+            [.vulnerabilities[]
+              | select((.severity == "high" or .severity == "critical")
+                and (.name | IN("prisma", "@prisma/config", "effect") | not))
+              | .name] as $bad
+            | ($bad | length) == 0 or ("Unaddressed high/critical: \($bad | join(", "))" | halt_error(1))
+          '
 
   lint:
     name: Lint
