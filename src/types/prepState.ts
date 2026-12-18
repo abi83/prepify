@@ -12,6 +12,4 @@ export interface PrepState {
   unfinishedJobCount: number
   /** Existing questions per concept id; concepts without questions are absent. */
   conceptUsage: Record<string, number>
-  /** Questions whose `asset_hint` asks for an asset and that have neither an asset nor an `asset` job (any status). */
-  assetQuestionIds: string[]
 }

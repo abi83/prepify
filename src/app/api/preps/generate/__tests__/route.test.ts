@@ -82,7 +82,17 @@ vi.mock("@/lib/jobs/pageJob", () => ({
   },
 }))
 vi.mock("@/lib/jobs/questionJob", () => ({
-  createQuestionJobDefinition: fakeDefinition("question", () => ({ type: "flashcard", content: { front: "f", back: "b", back_explanation: "e", asset_hint: { needed: false, type: null, description: null } } })),
+  createQuestionJobDefinition: () => {
+    const definition = fakeDefinition("question", () => ({}))()
+    return {
+      ...definition,
+      run: async (ctx: { apiKey: string; job: { inputIds: string[] } }) => {
+        const result = await definition.run(ctx)
+        const question = { type: "flashcard", content: { front: "f", back: "b", back_explanation: "e", asset_hint: { needed: false, type: null, description: null } } }
+        return { ...result, output: { conceptIds: ctx.job.inputIds, question, asset: null } }
+      },
+    }
+  },
 }))
 
 const API_KEY = "sk-secret-key-123"

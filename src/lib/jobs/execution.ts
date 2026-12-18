@@ -2,7 +2,7 @@ import type { ExecutionConfig, Job } from "@/core/job"
 import { nextJobs, planQuestionJobs, type JobSpec, type PlanTarget, type QuestionClassCounts } from "@/core/lib/planner"
 import type { Llm, ProgressSink, Store } from "@/core/ports"
 import { runJob, type JobDefinition } from "@/core/runJob"
-import { ASSET_JOB_TYPE, JOB_STAGES, stageOf, type JobStage } from "@/types/jobTypes"
+import { JOB_STAGES, stageOf, type JobStage } from "@/types/jobTypes"
 import type { PrepState } from "@/types/prepState"
 
 export interface RunDeps {
@@ -129,12 +129,12 @@ function assertNoneFailed(entries: Array<{ id: string; reason: string }>, total:
 }
 
 /** Runs `jobs` through `runJob`; throws once all have settled if any failed, lost its commit race, or threw.
- *  A failed `asset` job doesn't count: it stays `failed` for resume, and the prep completes without that asset. */
+ */
 async function runJobs(run: Run, jobs: Job[]): Promise<void> {
   const settled = await settleJobs(run, jobs)
   assertNoneFailed(
     settled.flatMap(({ job, problem, failureReason }) => {
-      const reason = problem ?? (job.type === ASSET_JOB_TYPE ? null : failureReason)
+      const reason = problem ?? failureReason
       return reason === null ? [] : [ { id: job.id, reason } ]
     }),
     jobs.length,
@@ -193,7 +193,7 @@ async function runJobSet(run: Run, jobs: Job[], planReplacements: PlanReplacemen
 
 /**
  * Drives a prep to `target`: runs `options.jobs`, then plans the next stage, creates and runs its jobs, and repeats
- * (page → N question jobs → assets) until the planner has nothing left. A failed stage throws rather than re-planning, since the unmet stage would plan the same jobs again.
+ * (page → N question jobs) until the planner has nothing left. A failed stage throws rather than re-planning, since the unmet stage would plan the same jobs again.
  * Failed question jobs are the exception: they are replaced (see `runQuestionJobs`), and what can't be replaced stays `failed` without throwing.
  */
 export async function executePrep(deps: ExecutionDeps, params: ExecutionParams, options: EngineOptions = {}): Promise<void> {

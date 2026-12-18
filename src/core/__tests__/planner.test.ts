@@ -29,7 +29,6 @@ function state(overrides: Partial<PrepState> = {}): PrepState {
     questionJobCount: 0,
     unfinishedJobCount: 0,
     conceptUsage: {},
-    assetQuestionIds: [],
     ...overrides,
   }
 }
@@ -47,7 +46,7 @@ describe("nextJobs", () => {
 
   it("plans the page job before anything else, even when questions exist", () => {
     const images = [ { id: "i1", processed: true }, { id: "i2", processed: false } ]
-    const specs = nextJobs(state({ images, questionCount: 5, questionJobCount: 5, assetQuestionIds: [ "q1" ] }), TARGET)
+    const specs = nextJobs(state({ images, questionCount: 5, questionJobCount: 5 }), TARGET)
     expect(specs.map(spec => spec.type)).toEqual([ "page" ])
   })
 
@@ -104,9 +103,9 @@ describe("nextJobs", () => {
       expect(specs.map(spec => spec.question?.questionType)).toEqual([ "sorting", "sorting", "sorting" ])
     })
 
-    it("plans only assets while jobs are unfinished", () => {
-      const specs = nextJobs(state({ ...EXISTING, unfinishedJobCount: 1, assetQuestionIds: [ "q1" ] }), { ...TARGET, additionalQuestions: 5 })
-      expect(specs).toEqual([ { type: "asset", inputIds: [ "q1" ], question: null } ])
+    it("plans nothing while jobs are unfinished", () => {
+      const specs = nextJobs(state({ ...EXISTING, unfinishedJobCount: 1 }), { ...TARGET, additionalQuestions: 5 })
+      expect(specs).toEqual([])
     })
 
     it("favours concepts the existing questions don't cover", () => {
@@ -121,11 +120,13 @@ describe("nextJobs", () => {
     })
   })
 
-  it("plans one asset job per question needing an asset once question jobs exist", () => {
-    const specs = nextJobs(state({ questionCount: 3, questionJobCount: 3, assetQuestionIds: [ "q1", "q3" ] }), TARGET)
-    expect(specs).toEqual([
-      { type: "asset", inputIds: [ "q1" ], question: null },
-      { type: "asset", inputIds: [ "q3" ], question: null },
-    ])
+  it("plans nothing once question jobs exist", () => {
+    expect(nextJobs(state({ questionCount: 3, questionJobCount: 3 }), TARGET)).toEqual([])
+  })
+
+  it("never plans an asset job", () => {
+    const types = nextJobs(state({}), TARGET).map(spec => spec.type)
+    expect(types.length).toBeGreaterThan(0)
+    expect(types).not.toContain("asset")
   })
 })

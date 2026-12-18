@@ -3,9 +3,8 @@ import { DEFAULT_TIMEOUT_MS } from "@/core/lib/config"
 import { nextJobs, type PlanTarget } from "@/core/lib/planner"
 import type { ListUnfinishedJobs, Ports } from "@/core/ports"
 import type { JobDefinition } from "@/core/runJob"
-import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE, type JobStage } from "@/types/jobTypes"
+import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE, type JobStage } from "@/types/jobTypes"
 
-import { createAssetJobDefinition } from "./assetJob"
 import { createJobs, executeJobs, executePrep, type ExecutionDeps, type RunDeps, type RunParams } from "./execution"
 import { createLlmConceptMerger, createPageJobDefinition } from "./pageJob"
 import { createQuestionJobDefinition } from "./questionJob"
@@ -29,25 +28,16 @@ type DefinitionPorts = Pick<Ports, "llm" | "logger" | "sampler" | "catalog" | "d
 
 /** Builds each job type's definition, fetching the inputs its `run` needs. */
 function createDefinitionFor({ prepId }: DefinitionOptions, { data, ...deps }: DefinitionPorts): RunDeps["definitionFor"] {
-  async function conceptsFor(job: Job) {
-    const { concepts } = await data.loadState(prepId)
-    return job.inputIds.map(id => {
-      const concept = concepts.find(c => c.id === id)
-      if (!concept) throw new Error(`Concept ${id} not found for job ${job.id}`)
-      return concept
-    })
-  }
-
   return async (job): Promise<JobDefinition<unknown>> => {
     switch (job.type) {
     case PAGE_JOB_TYPE: {
       const [ images, { concepts } ] = await Promise.all([ data.listImages(prepId), data.loadState(prepId) ])
       return createPageJobDefinition({ images, stored: concepts, download: gcsKey => data.downloadImage(prepId, gcsKey), merger: createLlmConceptMerger(deps) }, deps)
     }
-    case QUESTION_JOB_TYPE:
-      return createQuestionJobDefinition(await conceptsFor(job), deps)
-    case ASSET_JOB_TYPE:
-      return createAssetJobDefinition(await data.loadQuestion(prepId, job.inputIds[0]), deps)
+    case QUESTION_JOB_TYPE: {
+      const { concepts, conceptUsage } = await data.loadState(prepId)
+      return createQuestionJobDefinition({ concepts, usage: conceptUsage }, deps)
+    }
     default:
       throw new Error(`Unknown job type "${job.type}"`)
     }
@@ -153,7 +143,7 @@ export async function runPages(ports: RunnerPorts, options: GenerationParams): P
   await executePrep(deps, { ...params, prepId, config, target }, { jobs: rerun, stages: [ "page" ] })
 }
 
-/** Plans and creates the `additionalQuestions` new question jobs; their assets follow from the normal flow. */
+/** Plans and creates the `additionalQuestions` new question jobs. */
 async function createAdditionalQuestionJobs(ports: RunnerPorts, { actorId, prepId, config, target }: GenerationParams): Promise<Job[]> {
   const unfinished = await ports.listUnfinishedJobs(actorId, prepId)
   if (unfinished.length > 0) throw new Error(`${unfinished.length} unfinished job(s) exist (${unfinished.map(job => job.id).join(", ")}); resume them first`)
@@ -163,7 +153,7 @@ async function createAdditionalQuestionJobs(ports: RunnerPorts, { actorId, prepI
 /**
  * Re-executes the prep's `created`/`failed` jobs, then plans and runs whatever is still
  * missing to reach `target`. Failed question jobs are replaced with fresh tasks, up to 2x the requested jobs per class. With `target.additionalQuestions`, resumes nothing: it adds that
- * many questions (throwing while jobs are unfinished) and finishes their assets.
+ * many questions (throwing while jobs are unfinished).
  */
 export async function runGeneration(ports: RunnerPorts, options: GenerationParams): Promise<void> {
   const { config, target: requested, ...rest } = options

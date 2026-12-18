@@ -16,7 +16,7 @@ const concept = { id: "c1", name: "Mitosis", description: "Cell division process
 
 /** Simulates each job type's persisted effect on the state the planner sees. */
 function fakeDeps(failType?: string, pageIds = [ "i1" ], failJob: (job: Job) => boolean = () => false) {
-  const state: PrepState = { images: pageIds.map(id => ({ id, processed: false })), concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
+  const state: PrepState = { images: pageIds.map(id => ({ id, processed: false })), concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {} }
   const ran: string[] = []
   const seen: Job[] = []
   let inFlight = 0
@@ -37,14 +37,13 @@ function fakeDeps(failType?: string, pageIds = [ "i1" ], failJob: (job: Job) => 
         maxInFlight = Math.max(maxInFlight, inFlight)
         await new Promise(resolve => setTimeout(resolve, 1))
         inFlight--
-        if (job.type === "asset") state.assetQuestionIds = []
         if (job.type === failType || failJob(job)) throw new Error("boom")
         ran.push(job.type)
         if (job.type === "page") {
           state.images = state.images.map(image => ({ ...image, processed: true }))
           state.concepts = [ concept ]
         }
-        if (job.type === "question") { state.questionCount++; state.assetQuestionIds = [ "q1" ] }
+        if (job.type === "question") state.questionCount++
         return { output: null, metas: [], wastedMetas: [] }
       },
     }),
@@ -58,10 +57,10 @@ const params = (concurrency: number): ExecutionParams => ({
 })
 
 describe("executePrep", () => {
-  it("chains the page job → question jobs → assets until the target is met", async () => {
+  it("chains the page job → question jobs until the target is met", async () => {
     const { deps, ran } = fakeDeps()
     await executePrep(deps, params(2))
-    expect(ran).toEqual([ "page", "question", "question", "question", "asset" ])
+    expect(ran).toEqual([ "page", "question", "question", "question" ])
   })
 
   it("covers every image with one page job", async () => {
@@ -69,17 +68,6 @@ describe("executePrep", () => {
     await executePrep(deps, params(5))
     expect(ran.filter(type => type === "page")).toHaveLength(1)
     expect(ran.indexOf("page")).toBeLessThan(ran.indexOf("question"))
-  })
-
-  it("plans an asset job per question needing one after the question jobs", async () => {
-    const { deps, ran } = fakeDeps()
-    await executePrep(deps, params(2))
-    expect(ran.slice(-2)).toEqual([ "question", "asset" ])
-  })
-
-  it("completes when an asset job fails", async () => {
-    const { deps } = fakeDeps("asset")
-    await expect(executePrep(deps, params(2))).resolves.toBeUndefined()
   })
 
   it("never runs more jobs at once than the concurrency limit", async () => {
@@ -112,14 +100,13 @@ describe("executePrep", () => {
     })
 
     it("stops at twice the requested jobs, leaving the rest failed without throwing", async () => {
-      const { deps, ran, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question")
+      const { deps, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question")
       await expect(executePrep(deps, params(2))).resolves.toBeUndefined()
 
       const jobs = await questionJobs()
       expect(jobs).toHaveLength(6)
       expect(jobs.filter(job => job.status === "superseded")).toHaveLength(3)
       expect(jobs.filter(job => job.status === "failed")).toHaveLength(3)
-      expect(ran).not.toContain("asset")
     })
 
     it("budgets quiz questions and flashcards separately and keeps each in its class", async () => {

@@ -40,7 +40,19 @@ describe("estimateRunCost", () => {
     expect(estimateRunCost(testCatalog, [ job("question", 1) ], noRewrite).highUsd).toBeCloseTo(4 * CALL)
   })
 
+  it("adds an observed asset call to a question job's upper bound only", () => {
+    const estimate = estimateRunCost(testCatalog, [ job("question", 0) ], { ...OBSERVED, asset: usage })
+
+    expect(estimate.lowUsd).toBeCloseTo(2 * CALL)
+    expect(estimate.highUsd).toBeCloseTo(3 * CALL)
+  })
+
+  it("rejects the removed asset job type", () => {
+    expect(() => estimateRunCost(testCatalog, [ job("asset", 0) ], { ...OBSERVED, asset: usage })).toThrow("Unknown job type \"asset\"")
+  })
+
   it("throws when a needed step was never observed", () => {
-    expect(() => estimateRunCost(testCatalog, [ job("asset", 0) ], OBSERVED)).toThrow("No observed usage for step \"asset\"")
+    const { build: _, ...noBuild } = OBSERVED
+    expect(() => estimateRunCost(testCatalog, [ job("question", 0) ], noBuild)).toThrow("No observed usage for step \"build\"")
   })
 })

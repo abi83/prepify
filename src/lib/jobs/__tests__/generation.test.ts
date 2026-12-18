@@ -10,7 +10,7 @@ import type { PrepState } from "@/types/prepState"
 const CONFIG: ExecutionConfig = { model: "m", tier: "flex", timeoutMs: 1000, maxRetries: 0 }
 const TARGET = { questionCount: 1, flashcardCount: 0, enabledTypes: [ "single_choice" ], difficultyMix: { easy: 1, medium: 0, hard: 0 } } as GenerationParams["target"]
 const concept = { id: "c1", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], language: "en" as const }
-const PENDING_PAGES: PrepState = { images: [ { id: "i1", processed: false } ], concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
+const PENDING_PAGES: PrepState = { images: [ { id: "i1", processed: false } ], concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {} }
 
 const h = vi.hoisted(() => ({ llmsSeen: [] as unknown[], questionFailures: 0 }))
 
@@ -51,7 +51,6 @@ function root(llm: Llm, state: PrepState = PENDING_PAGES): RunnerPorts {
     data: {
       loadState: async () => state,
       listImages: async () => [ { id: "i1", gcsKey: "k", ocrResult: null, language: null } ],
-      loadQuestion: async (_prepId, questionId) => ({ id: questionId, content: {} }),
       downloadImage: async () => ({ base64: "eA==", mimeType: "image/png" }),
     },
     listUnfinishedJobs: async () => [],
@@ -71,7 +70,7 @@ describe("generation with swapped roots", () => {
   })
 
   it("resumes the jobs the root's listUnfinishedJobs port returns", async () => {
-    const done: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 1, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
+    const done: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 1, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {} }
     const ports = root({ complete: () => { throw new Error("unused") } }, done)
     const unfinished = await ports.store.createJob("u1", "page", [ "i1" ], CONFIG)
     h.llmsSeen.length = 0
@@ -82,7 +81,7 @@ describe("generation with swapped roots", () => {
   })
 
   it("resumes unfinished question jobs without planning more to reach the target", async () => {
-    const planned: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 0, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
+    const planned: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 0, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {} }
     const ports = root({ complete: () => { throw new Error("unused") } }, planned)
     const unfinished = await ports.store.createJob("u1", "question", [ "c1" ], CONFIG, { questionType: "flashcard", difficulty: "easy" })
     const createJob = vi.spyOn(ports.store, "createJob")
@@ -94,7 +93,7 @@ describe("generation with swapped roots", () => {
   })
 
   it("replaces a resumed question job that fails again, superseding it", async () => {
-    const planned: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 0, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
+    const planned: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 0, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {} }
     const ports = root({ complete: () => { throw new Error("unused") } }, planned)
     const unfinished = await ports.store.createJob("u1", "question", [ "c1" ], CONFIG, { questionType: "flashcard", difficulty: "easy" })
     const createJob = vi.spyOn(ports.store, "createJob")
@@ -109,7 +108,7 @@ describe("generation with swapped roots", () => {
 })
 
 describe("create/run split", () => {
-  const TWO_IMAGES: PrepState = { images: [ { id: "i1", processed: false }, { id: "i2", processed: false } ], concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
+  const TWO_IMAGES: PrepState = { images: [ { id: "i1", processed: false }, { id: "i2", processed: false } ], concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {} }
   const unusedLlm: Llm = { complete: () => { throw new Error("unused") } }
 
   function twoImageRoot() {

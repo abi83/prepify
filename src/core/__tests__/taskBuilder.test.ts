@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buildDifficultyPool, buildFlashcardTasks, buildQuestionTasks, buildTypePool } from "@/core/lib/taskBuilder"
+import { buildDifficultyPool, buildFlashcardTasks, buildQuestionTasks, buildTypePool, drawConceptMix } from "@/core/lib/taskBuilder"
 import type { Concept } from "@/types/pipeline"
 import type { Difficulty, QuizType } from "@/types/questions"
 
@@ -138,5 +138,25 @@ describe("buildFlashcardTasks", () => {
 
   it("builds none for a count of 0", () => {
     expect(buildFlashcardTasks(concepts(8), { flashcardCount: 0, difficultyMix: MIX })).toEqual([])
+  })
+})
+
+describe("drawConceptMix", () => {
+  it("draws distinct concepts, none from the avoided mix when enough others exist", () => {
+    for (let run = 0; run < 30; run++) {
+      const mix = drawConceptMix(concepts(5), 2, new Set([ "Concept 0", "Concept 1" ]), new Map())
+      expect(new Set(mix.map(c => c.name)).size).toBe(2)
+      expect(mix.map(c => c.name)).not.toContain("Concept 0")
+      expect(mix.map(c => c.name)).not.toContain("Concept 1")
+    }
+  })
+
+  it("falls back to all concepts when too few others remain", () => {
+    const mix = drawConceptMix(concepts(3), 2, new Set([ "Concept 0", "Concept 1" ]), new Map())
+    expect(new Set(mix.map(c => c.name)).size).toBe(2)
+  })
+
+  it("throws when the mix is larger than the concept pool", () => {
+    expect(() => drawConceptMix(concepts(1), 2, new Set(), new Map())).toThrow("Cannot draw 2 concepts")
   })
 })

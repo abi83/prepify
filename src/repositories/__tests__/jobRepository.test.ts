@@ -126,15 +126,53 @@ describe("existingIds", () => {
 })
 
 describe("commitJob", () => {
-  it("persists a question job's content unwrapped, without the type envelope", async () => {
-    const { concept } = await makeConcept(OWNER)
-    const job = await store.createJob(OWNER, "question", [ concept.id ], CONFIG, { questionType: "flashcard", difficulty: "easy" })
-    const content = { front: "f", back: "b", back_explanation: "e", asset_hint: { needed: false, type: null, description: null } }
+  describe("question job", () => {
+    const CONTENT = { front: "f", back: "b", back_explanation: "e", asset_hint: { needed: false, type: null, description: null } }
+    const output = (overrides: Record<string, unknown> = {}) => ({ conceptIds: [], question: { type: "flashcard", content: CONTENT }, asset: null, ...overrides })
+    const executedQuestion = (out: unknown): Extract<JobOutcome<unknown>, { status: "executed" }> =>
+      ({ status: "executed", output: out, metas: [ META ], wastedMetas: [] })
 
-    await store.commitJob(OWNER, job.id, "created", { status: "executed", output: { type: "flashcard", content }, metas: [ META ], wastedMetas: [] })
+    async function makeQuestionJob() {
+      const { concept } = await makeConcept(OWNER)
+      const job = await store.createJob(OWNER, "question", [ concept.id ], CONFIG, { questionType: "flashcard", difficulty: "easy" })
+      return { concept, job }
+    }
 
-    const question = await prisma.question.findFirstOrThrow({ where: { producedByJobId: job.id } })
-    expect(question.content).toEqual(content)
+    it("persists the content unwrapped, without the type envelope or an asset", async () => {
+      const { concept, job } = await makeQuestionJob()
+
+      await store.commitJob(OWNER, job.id, "created", executedQuestion(output({ conceptIds: [ concept.id ] })))
+
+      const question = await prisma.question.findFirstOrThrow({ where: { producedByJobId: job.id } })
+      expect(question.content).toEqual(CONTENT)
+      expect(await prisma.asset.count()).toBe(0)
+    })
+
+    it("writes the asset with the question, attributed to the question job", async () => {
+      const { concept, job } = await makeQuestionJob()
+
+      await store.commitJob(OWNER, job.id, "created", executedQuestion(output({ conceptIds: [ concept.id ], asset: { type: "formula", blob: "<svg></svg>" } })))
+
+      const question = await prisma.question.findFirstOrThrow({ where: { producedByJobId: job.id } })
+      expect(await prisma.asset.findMany()).toMatchObject([ { questionId: question.id, type: "formula", blob: "<svg></svg>", producedByJobId: job.id } ])
+    })
+
+    it("writes no asset for an empty blob", async () => {
+      const { concept, job } = await makeQuestionJob()
+
+      await store.commitJob(OWNER, job.id, "created", executedQuestion(output({ conceptIds: [ concept.id ], asset: { type: "table", blob: "" } })))
+
+      expect(await prisma.asset.count()).toBe(0)
+    })
+
+    it("records the concept mix the question was built on as the job's inputs", async () => {
+      const { concept, job } = await makeQuestionJob()
+      const redrawn = await prisma.concept.create({ data: { name: "Meiosis", description: "Cell division producing gametes", importance: 0.5, misconceptions: [], language: "en", producedByJobId: concept.producedByJobId } })
+
+      await store.commitJob(OWNER, job.id, "created", executedQuestion(output({ conceptIds: [ redrawn.id ] })))
+
+      expect((await store.getJob(OWNER, job.id))?.inputIds).toEqual([ redrawn.id ])
+    })
   })
 
   describe("output validation", () => {
@@ -163,7 +201,7 @@ describe("commitJob", () => {
       const { concept } = await makeConcept(OWNER)
       const job = await store.createJob(OWNER, "question", [ concept.id ], CONFIG, { questionType: "flashcard", difficulty: "easy" })
 
-      await expect(store.commitJob(OWNER, job.id, "created", executed({ type: "flashcard", content: { front: "<script>" } }))).rejects.toThrow()
+      await expect(store.commitJob(OWNER, job.id, "created", executed({ conceptIds: [ concept.id ], question: { type: "flashcard", content: { front: "<script>" } }, asset: null }))).rejects.toThrow()
       expect(await prisma.question.count()).toBe(0)
     })
 
@@ -179,45 +217,6 @@ describe("commitJob", () => {
       const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
       await expect(store.commitJob(OWNER, job.id, "created", executed(pageOutput(image.id, "hi", { concepts: [ { name: "x", id: "forced" } ] })))).rejects.toThrow()
-    })
-  })
-
-  describe("asset job", () => {
-    async function makeAssetJob() {
-      const { concept } = await makeConcept(OWNER)
-      const prep = await prisma.prep.findFirstOrThrow()
-      const question = await prisma.question.create({ data: { prepId: prep.id, type: "flashcard", language: "en", content: {} } })
-      const job = await store.createJob(OWNER, "asset", [ question.id ], CONFIG)
-      return { question, job, concept }
-    }
-    const executedAsset = (blob: string): Extract<JobOutcome<unknown>, { status: "executed" }> =>
-      ({ status: "executed", output: { type: "formula", blob }, metas: [ META ], wastedMetas: [] })
-
-    it("writes the asset and attributes its cost to the asset job", async () => {
-      const { question, job } = await makeAssetJob()
-
-      await store.commitJob(OWNER, job.id, "created", executedAsset("<svg></svg>"))
-
-      expect(await prisma.asset.findMany({ where: { questionId: question.id } })).toMatchObject([ { type: "formula", blob: "<svg></svg>", producedByJobId: job.id } ])
-      expect(await prisma.generationMeta.count({ where: { jobId: job.id } })).toBe(1)
-    })
-
-    it("leaves exactly one asset after a failed attempt is retried", async () => {
-      const { question, job } = await makeAssetJob()
-
-      await store.commitJob(OWNER, job.id, "created", FAILED)
-      expect(await prisma.asset.count({ where: { questionId: question.id } })).toBe(0)
-      await store.commitJob(OWNER, job.id, "failed", executedAsset("<svg></svg>"))
-
-      expect(await prisma.asset.count({ where: { questionId: question.id } })).toBe(1)
-    })
-
-    it("writes no asset for an empty blob", async () => {
-      const { question, job } = await makeAssetJob()
-
-      await store.commitJob(OWNER, job.id, "created", executedAsset(""))
-
-      expect(await prisma.asset.count({ where: { questionId: question.id } })).toBe(0)
     })
   })
 

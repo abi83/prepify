@@ -1,9 +1,8 @@
 import type { JobStatus } from "@prisma/client"
 
-import { activeAssetHint } from "@/core/lib/assetHint"
 import { countConceptUsage } from "@/core/lib/planner"
 import { prisma } from "@/lib/prisma"
-import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { PrepState } from "@/types/prepState"
 
 import { MAX_JOB_ATTEMPTS, RESUMABLE } from "./jobRepository"
@@ -66,20 +65,14 @@ export async function listJobGenerations(userId: string | null, prepId: string):
 
 /** The planner's view of a prep: completed outputs only. No ownership check — callers resolve the prep first. */
 export async function loadPrepState(prepId: string): Promise<GeneratedPrepState> {
-  const [ images, concepts, questionCount, assetHintQuestions, questionJobCount, unfinishedJobCount, questionConceptInputs, assets, assetJobInputs ] = await Promise.all([
+  const [ images, concepts, questionCount, questionJobCount, unfinishedJobCount, questionConceptInputs ] = await Promise.all([
     prisma.prepImage.findMany({ where: { prepId }, select: { id: true, ocrResult: true }, orderBy: { createdAt: "asc" } }),
     loadConcepts(prepId),
     prisma.question.count({ where: { prepId } }),
-    prisma.question.findMany({ where: { prepId, content: { path: [ "asset_hint", "needed" ], equals: true } }, select: { id: true, content: true } }),
     prisma.job.count({ where: { prepId, type: QUESTION_JOB_TYPE } }),
     prisma.job.count({ where: { prepId, ...RESUMABLE } }),
     prisma.jobInput.findMany({ where: { entityType: "concept", job: { prepId, type: QUESTION_JOB_TYPE, status: "executed" } }, select: { entityId: true } }),
-    prisma.asset.findMany({ where: { question: { prepId } }, select: { questionId: true } }),
-    prisma.jobInput.findMany({ where: { entityType: "question", job: { prepId, type: ASSET_JOB_TYPE } }, select: { entityId: true } }),
   ])
-
-  const assetHandled = new Set([ ...assets.map(asset => asset.questionId), ...assetJobInputs.map(input => input.entityId) ])
-  const assetQuestionIds = assetHintQuestions.filter(question => activeAssetHint(question.content) && !assetHandled.has(question.id)).map(question => question.id)
 
   return {
     images: images.map(image => ({ id: image.id, processed: image.ocrResult !== null })),
@@ -88,7 +81,6 @@ export async function loadPrepState(prepId: string): Promise<GeneratedPrepState>
     questionJobCount,
     unfinishedJobCount,
     conceptUsage: countConceptUsage(questionConceptInputs.map(input => input.entityId)),
-    assetQuestionIds,
   }
 }
 
@@ -127,8 +119,6 @@ function subjectOf(job: SubjectJob, pageNumbers: Map<string, number>): string {
   case QUESTION_JOB_TYPE:
     if (!job.questionType || !job.difficulty) throw new Error("question job has no questionType or difficulty")
     return `${job.questionType} · ${job.difficulty}`
-  case ASSET_JOB_TYPE:
-    return "Illustration"
   default:
     throw new Error(`Unknown job type "${job.type}"`)
   }
