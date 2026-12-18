@@ -1,8 +1,9 @@
-import type { AgentMeta } from "@/core/sampler"
+import type { StepMeta } from "@/core/cost"
 
 /** One row of `GenerationMeta` — the per-call usage/cost record for a job. */
 export interface GenerationMetaRecord {
   jobId: string
+  step: string
   model: string
   tier: string
   promptTokens: number
@@ -15,9 +16,10 @@ export interface GenerationMetaRecord {
 }
 
 /** Pure mapping from an agent call's app-shaped meta to a persistable GenerationMeta record. */
-export function toGenerationMeta(jobId: string, meta: AgentMeta, wasted = false): GenerationMetaRecord {
+export function toGenerationMeta(jobId: string, meta: StepMeta, wasted = false): GenerationMetaRecord {
   return {
     jobId,
+    step: meta.step,
     model: meta.model,
     tier: meta.tier,
     promptTokens: meta.promptTokens,

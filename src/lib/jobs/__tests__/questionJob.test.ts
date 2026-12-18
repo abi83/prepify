@@ -113,6 +113,9 @@ describe("question job", () => {
     expect(metas).toHaveLength(4)
     expect(metas.filter(m => m.wasted)).toHaveLength(2)
     expect(metas[0]).toMatchObject({ jobId: job.id, promptTokens: 10 })
+    expect(metas.map(m => [ m.step, m.wasted ]).sort()).toEqual([
+      [ "build", true ], [ "review", false ], [ "review", true ], [ "rewrite", false ],
+    ])
   })
 
   it("fails once the attempt limit is exhausted, with every call recorded wasted", async () => {

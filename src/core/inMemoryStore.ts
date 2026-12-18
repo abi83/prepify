@@ -1,6 +1,6 @@
+import type { StepMeta } from "./cost"
 import { MAX_JOB_ATTEMPTS, type ExecutionConfig, type Job, type JobOutcome, type JobStatus, type QuestionSpec } from "./job"
 import type { Store } from "./ports"
-import type { AgentMeta } from "./sampler"
 
 export function supersede(job: Job): Job {
   if (job.status !== "failed") throw new Error(`Job ${job.id} is ${job.status}, not failed`)
@@ -10,7 +10,7 @@ export function supersede(job: Job): Job {
 /** A step's persisted result. */
 export interface StoredCheckpoint {
   output: unknown
-  metas: AgentMeta[]
+  metas: StepMeta[]
 }
 
 /** Checkpoints can be written or dropped until the job is done. */
@@ -87,7 +87,7 @@ export function createInMemoryStore(): Store {
       return outputsOf(checkpoints.get(jobId) ?? {})
     },
 
-    async saveCheckpoint(_actorId: string, jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean> {
+    async saveCheckpoint(_actorId: string, jobId: string, key: string, output: unknown, metas: StepMeta[]): Promise<boolean> {
       const job = jobs.get(jobId)
       if (!job) throw new Error(`Unknown job "${jobId}"`)
       const saved = checkpoints.get(jobId) ?? {}

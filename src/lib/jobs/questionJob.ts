@@ -1,8 +1,8 @@
+import { labeled, type StepMeta } from "@/core/cost"
 import type { JobRunResult } from "@/core/job"
 import { resolveLanguage } from "@/core/lib/language"
 import type { JobDeps } from "@/core/ports"
 import { JobRunError, type JobDefinition, type JobRunContext } from "@/core/runJob"
-import type { AgentMeta } from "@/lib/agent"
 import { BUILDERS } from "@/lib/agents/builders"
 import type { RewriteInput } from "@/lib/agents/builders/rewrite"
 import { reviewFeedback, runQuestionReviewer } from "@/lib/agents/QuestionReviewer"
@@ -34,19 +34,19 @@ export function createQuestionJobDefinition(concepts: StoredConcept[], deps: Job
       }
 
       const maxAttempts = maxRetries + 1
-      const wastedMetas: AgentMeta[] = []
+      const wastedMetas: StepMeta[] = []
       let rewrite: RewriteInput | undefined
       let lastRejection = ""
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const attemptMetas: AgentMeta[] = []
+        const attemptMetas: StepMeta[] = []
         let built: GeneratedQuestion
         let review: Awaited<ReturnType<typeof runQuestionReviewer>>
         try {
           const build = await BUILDERS[task.type](task, model, tier, language, ctx.signal, rewrite, agentDeps)
-          attemptMetas.push(build.meta)
+          attemptMetas.push(labeled(rewrite ? "rewrite" : "build", build.meta))
           built = build.output
           review = await runQuestionReviewer(built, task, model, tier, language, ctx.signal, agentDeps)
-          attemptMetas.push(review.meta)
+          attemptMetas.push(labeled("review", review.meta))
         } catch (e) {
           throw new JobRunError([ ...wastedMetas, ...attemptMetas ], e)
         }

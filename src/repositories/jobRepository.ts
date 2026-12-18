@@ -2,11 +2,11 @@ import { randomUUID } from "crypto"
 
 import { Prisma, type Job as JobRow } from "@prisma/client"
 
+import type { StepMeta } from "@/core/cost"
 import { MAX_JOB_ATTEMPTS, type ExecutionConfig, type Job, type JobOutcome, type JobStatus, type QuestionSpec } from "@/core/job"
 import { resolveLanguage } from "@/core/lib/language"
 import { derivePrepStatus } from "@/core/lib/prepStatus"
 import type { Store } from "@/core/ports"
-import type { AgentMeta } from "@/core/sampler"
 import { prisma } from "@/lib/prisma"
 import { toGenerationMeta } from "@/types/generationMeta"
 import { parseJobOutput, type AssetOutput, type OcrJobOutput, type PrepMetaOutput } from "@/types/jobOutputs"
@@ -228,7 +228,7 @@ export function createPrismaStore(): Store {
       return Object.fromEntries(rows.map(row => [ row.key, row.output ]))
     },
 
-    async saveCheckpoint(actorId: string, jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean> {
+    async saveCheckpoint(actorId: string, jobId: string, key: string, output: unknown, metas: StepMeta[]): Promise<boolean> {
       await assertOwnsJob(actorId, jobId)
       return prisma.$transaction(async tx => {
         // Touching the job row locks it, serializing this step with a concurrent job commit.

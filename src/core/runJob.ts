@@ -1,7 +1,7 @@
 
+import type { StepMeta } from "./cost"
 import type { ExecutionConfig, JobOutcome, JobRunResult, QuestionSpec } from "./job"
 import type { Llm, ProgressSink, Store } from "./ports"
-import type { AgentMeta } from "./sampler"
 import { createStepRunner, type StepRunner } from "./steps"
 
 export class JobNotFoundError extends Error {
@@ -23,7 +23,7 @@ export class MissingDependencyError extends Error {
 /** Thrown by a `run` that made wasted LLM calls before failing, so they still reach the
  *  failed outcome. `cause` is the underlying error. */
 export class JobRunError extends Error {
-  constructor(public readonly wastedMetas: AgentMeta[], public readonly cause: unknown) {
+  constructor(public readonly wastedMetas: StepMeta[], public readonly cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause))
     this.name = "JobRunError"
   }

@@ -117,7 +117,7 @@ describe("runJob", () => {
 })
 
 describe("runJob steps", () => {
-  const META = { model: "m", tier: "t", temperature: 1, maxTokens: 1, promptTokens: 1, cachedTokens: 0, completionTokens: 1, totalTokens: 2, costUsd: 0.01, toolCalls: 0, executionMs: 1 }
+  const META = { step: "ocr" as const, model: "m", tier: "t", temperature: 1, maxTokens: 1, promptTokens: 1, cachedTokens: 0, completionTokens: 1, totalTokens: 2, costUsd: 0.01, toolCalls: 0, executionMs: 1 }
   const params = (jobId: string) => ({ actorId: "user-1", jobId, apiKey: "sk-test", signal: new AbortController().signal })
 
   /** Five steps; `failAt` (1-based) throws until cleared. Counts executions per step. */

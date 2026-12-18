@@ -139,6 +139,8 @@ model Attempt {
 model GenerationMeta {
   id               String   @id @default(uuid())
   jobId            String
+  // Pipeline step of the call (COST_STEPS in src/core/cost.ts); "unknown" only on rows written before #527.
+  step             String   @default("unknown")
   model            String
   tier             String
   promptTokens     Int
