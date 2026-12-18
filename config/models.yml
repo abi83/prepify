@@ -21,8 +21,7 @@ lmstudio:
 # Azure OpenAI: single `default` tier. Ids carry an `azure/` prefix because `gpt-6.1-sol` is already listed under openai; the prefix is stripped on the wire.
 azure:
   models:
-    # TODO(#520): fill in the price (no OpenAI entry to copy)
-    azure/gpt-5.4: { label: "GPT-5.4 (Azure)", input: 0, cachedInput: 0, output: 0 }
+    azure/gpt-5.4: { label: "GPT-5.4 (Azure)", input: 2.50, cachedInput: 0.25, output: 15.00 }
     azure/gpt-6.1-sol: { label: "GPT-6.1 Sol (Azure)", input: 2.00, cachedInput: 0.10, output: 10.00 }
 # Gemini API. `default` is Gemini's standard tier; flex is billed at half price.
 gemini:
