@@ -12,6 +12,7 @@ openai:
     gpt-5.4-nano: { label: "GPT-5.4 Nano", input: 0.20, cachedInput: 0.02, output: 1.25 }
     gpt-5.4-mini: { label: "GPT-5.4 Mini", input: 0.75, cachedInput: 0.075, output: 4.50 }
     gpt-6-luna: { label: "GPT-6 Luna", input: 0.10, cachedInput: 0.01, output: 0.50 }
+    gpt-6.1-terra: { label: "GPT-6.1 Terra", input: 1.00, cachedInput: 0.01, output: 5.00 }
     gpt-6.1-sol: { label: "GPT-6.1 Sol", input: 2.00, cachedInput: 0.10, output: 10.00 }
 # Local OpenAI-compatible server (LM Studio): free, so priced at 0.
 lmstudio:
