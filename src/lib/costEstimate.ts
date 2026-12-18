@@ -1,20 +1,13 @@
 import type { CostStep, EstimableJob, ObservedUsage, RunEstimate } from "@/core/cost"
-import { ASSET_JOB_TYPE, CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE, OCR_JOB_TYPE, PREP_META_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { ModelCatalog } from "@/types/modelCatalog"
 
 import { computeCost } from "./pricing"
 
-const SINGLE_STEP: Record<string, CostStep> = {
-  [OCR_JOB_TYPE]: "ocr",
-  [CONCEPTS_EXTRACT_JOB_TYPE]: "extract",
-  [CONCEPTS_JOB_TYPE]: "merge",
-  [PREP_META_JOB_TYPE]: "meta",
-  [ASSET_JOB_TYPE]: "asset",
-}
-
 /**
  * Estimates the cost range of running `jobs`, without LLM calls. Observed average tokens per step
- * are priced at each job's own model and tier. A question job costs build + review at best, and
+ * are priced at each job's own model and tier. A page job costs OCR + extract + merge per image plus one meta call.
+ * A question job costs build + review at best, and
  * `maxRetries` further rewrite + review rounds at worst. Throws if a needed step has no observed usage.
  */
 export function estimateRunCost(catalog: ModelCatalog, jobs: EstimableJob[], observed: ObservedUsage): RunEstimate {
@@ -36,12 +29,15 @@ function estimateJob(catalog: ModelCatalog, job: EstimableJob, observed: Observe
     return computeCost(catalog, usage, model, tier)
   }
 
-  if (job.type !== QUESTION_JOB_TYPE) {
-    const step = SINGLE_STEP[job.type]
-    if (!step) throw new Error(`Unknown job type "${job.type}"`)
-    const single = cost(step)
-    return { low: single, high: single }
+  if (job.type === PAGE_JOB_TYPE) {
+    const page = job.inputCount * (cost("ocr") + cost("extract") + cost("merge")) + cost("meta")
+    return { low: page, high: page }
   }
+  if (job.type === ASSET_JOB_TYPE) {
+    const asset = cost("asset")
+    return { low: asset, high: asset }
+  }
+  if (job.type !== QUESTION_JOB_TYPE) throw new Error(`Unknown job type "${job.type}"`)
 
   const low = cost("build") + cost("review")
   const rewriteCost = observed.rewrite ? cost("rewrite") : cost("build")

@@ -7,7 +7,7 @@ import type { Page } from "@/types/prep"
 /** A page's OCR verdict: recognised, or rejected with a plain-language reason. */
 export type PageEntry =
   | { verdict: "accepted"; page: Page; generation: JobGeneration | null }
-  | { verdict: "rejected"; imageId: string; number: number; gcsKey: string; reason: string; generation: JobGeneration | null }
+  | { verdict: "rejected"; imageId: string; number: number; gcsKey: string; reason: string }
 
 /** Everything an owner tab may render; each tab component picks what it needs. */
 export interface PrepTabProps extends SharedTabData {

@@ -3,15 +3,11 @@ import { DEFAULT_TIMEOUT_MS } from "@/core/lib/config"
 import { nextJobs, type PlanTarget } from "@/core/lib/planner"
 import type { ListUnfinishedJobs, Ports } from "@/core/ports"
 import type { JobDefinition } from "@/core/runJob"
-import { ASSET_JOB_TYPE, CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE, OCR_JOB_TYPE, PREP_META_JOB_TYPE, QUESTION_JOB_TYPE, type JobStage } from "@/types/jobTypes"
-import { ocrResultSchema, type Page } from "@/types/prep"
+import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE, type JobStage } from "@/types/jobTypes"
 
 import { createAssetJobDefinition } from "./assetJob"
-import { createConceptsExtractJobDefinition } from "./conceptsExtractJob"
-import { createConceptsJobDefinition } from "./conceptsJob"
 import { createJobs, executeJobs, executePrep, type ExecutionDeps, type RunDeps, type RunParams } from "./execution"
-import { createOcrJobDefinition } from "./ocrJob"
-import { createPrepMetaJobDefinition } from "./prepMetaJob"
+import { createLlmConceptMerger, createPageJobDefinition } from "./pageJob"
 import { createQuestionJobDefinition } from "./questionJob"
 
 /** A stage's progress: the planner's stages in order. */
@@ -44,33 +40,9 @@ function createDefinitionFor({ prepId }: DefinitionOptions, { data, ...deps }: D
 
   return async (job): Promise<JobDefinition<unknown>> => {
     switch (job.type) {
-    case OCR_JOB_TYPE: {
-      const image = (await data.listImages(prepId)).find(i => i.id === job.inputIds[0])
-      if (!image) throw new Error(`PrepImage ${job.inputIds[0]} not found for job ${job.id}`)
-      return createOcrJobDefinition([ await data.downloadImage(prepId, image.gcsKey) ], deps)
-    }
-    case CONCEPTS_EXTRACT_JOB_TYPE: {
-      const image = (await data.listImages(prepId)).find(i => i.id === job.inputIds[0])
-      if (!image) throw new Error(`PrepImage ${job.inputIds[0]} not found for job ${job.id}`)
-      if (!image.language) throw new Error(`PrepImage ${image.id} has no language for job ${job.id}`)
-      const page: Page = { page: 1, gcsKey: image.gcsKey, language: image.language, ...ocrResultSchema.parse(image.ocrResult) }
-      return createConceptsExtractJobDefinition(page, deps)
-    }
-    case CONCEPTS_JOB_TYPE: {
-      const { images, concepts } = await data.loadState(prepId)
-      const extraction = images.find(image => image.id === job.inputIds[0])?.concepts
-      if (extraction?.status !== "found") throw new Error(`PrepImage ${job.inputIds[0]} has no extracted concepts for job ${job.id}`)
-      return createConceptsJobDefinition(extraction.concepts, concepts, deps)
-    }
-    case PREP_META_JOB_TYPE: {
-      const images = await data.listImages(prepId)
-      const pages = job.inputIds.map(id => {
-        const image = images.find(i => i.id === id)
-        if (!image) throw new Error(`PrepImage ${id} not found for job ${job.id}`)
-        if (!image.language) throw new Error(`PrepImage ${id} has no language for job ${job.id}`)
-        return { language: image.language, text: ocrResultSchema.parse(image.ocrResult).text }
-      })
-      return createPrepMetaJobDefinition(pages, deps)
+    case PAGE_JOB_TYPE: {
+      const [ images, { concepts } ] = await Promise.all([ data.listImages(prepId), data.loadState(prepId) ])
+      return createPageJobDefinition({ images, stored: concepts, download: gcsKey => data.downloadImage(prepId, gcsKey), merger: createLlmConceptMerger(deps) }, deps)
     }
     case QUESTION_JOB_TYPE:
       return createQuestionJobDefinition(await conceptsFor(job), deps)
@@ -172,13 +144,13 @@ export async function runCreatedJobs(ports: RunnerPorts, options: RunCreatedPara
   return jobs
 }
 
-/** Runs OCR for the prep's images that lack it, re-executing unfinished OCR jobs first. */
-export async function runOcr(ports: RunnerPorts, options: GenerationParams): Promise<void> {
+/** Processes the prep's images that lack a page (OCR, concepts, meta), re-executing unfinished page jobs first. */
+export async function runPages(ports: RunnerPorts, options: GenerationParams): Promise<void> {
   const { config, target, ...rest } = options
   const { actorId, prepId } = options
   const { deps, params } = createRunner(ports, rest)
-  const rerun = (await ports.listUnfinishedJobs(actorId, prepId)).filter(job => job.type === OCR_JOB_TYPE)
-  await executePrep(deps, { ...params, prepId, config, target }, { jobs: rerun, stages: [ "ocr" ] })
+  const rerun = (await ports.listUnfinishedJobs(actorId, prepId)).filter(job => job.type === PAGE_JOB_TYPE)
+  await executePrep(deps, { ...params, prepId, config, target }, { jobs: rerun, stages: [ "page" ] })
 }
 
 /** Plans and creates the `additionalQuestions` new question jobs; their assets follow from the normal flow. */

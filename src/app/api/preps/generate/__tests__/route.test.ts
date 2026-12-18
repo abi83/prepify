@@ -14,8 +14,7 @@ const h = vi.hoisted(() => ({
   afterCallbacks: [] as Array<() => Promise<void>>,
   ran: [] as string[],
   keysSeenByRun: [] as string[],
-  failConcepts: false,
-  failOcr: false,
+  failPage: false,
   logs: [] as string[],
   downloads: [] as string[],
 }))
@@ -58,8 +57,7 @@ function fakeDefinition(type: string, output: (key: string) => unknown) {
   return () => ({
     type,
     run: async (ctx: { apiKey: string }) => {
-      if (type === "ocr" && h.failOcr) throw new Error("ocr boom")
-      if (type === "concepts" && h.failConcepts) throw new Error("concepts boom")
+      if (type === "page" && h.failPage) throw new Error("page boom")
       h.ran.push(type)
       h.keysSeenByRun.push(ctx.apiKey)
       const meta = { model: "m", tier: "flex", temperature: 0, maxTokens: 1, promptTokens: 1, cachedTokens: 0, completionTokens: 1, totalTokens: 2, costUsd: 0, toolCalls: 0, executionMs: 1 }
@@ -67,18 +65,21 @@ function fakeDefinition(type: string, output: (key: string) => unknown) {
     },
   })
 }
-vi.mock("@/lib/jobs/ocrJob", () => ({ createOcrJobDefinition: fakeDefinition("ocr", () => ({ language: "en", title: "T", text: "t", visual_elements: [] })) }))
-vi.mock("@/lib/jobs/conceptsExtractJob", () => ({
-  createConceptsExtractJobDefinition: fakeDefinition("concepts.extract", () => ({
-    status: "found",
-    concepts: [ { name: "Mitosis", description: "Cell division process in eukaryotes that yields two identical cells", importance: 0.9, misconceptions: [], language: "en" } ],
-  })),
-}))
-vi.mock("@/lib/jobs/conceptsJob", () => ({
-  createConceptsJobDefinition: fakeDefinition("concepts", () => [ { name: "Mitosis", description: "Cell division process in eukaryotes that yields two identical cells", importance: 0.9, misconceptions: [], language: "en" } ]),
-}))
-vi.mock("@/lib/jobs/prepMetaJob", () => ({
-  createPrepMetaJobDefinition: fakeDefinition("prep.meta", () => ({ title: "Biology", description: "Cells", grade: null, discipline: null })),
+const CONCEPT = { name: "Mitosis", description: "Cell division process in eukaryotes that yields two identical cells", importance: 0.9, misconceptions: [], language: "en" }
+vi.mock("@/lib/jobs/pageJob", () => ({
+  createLlmConceptMerger: () => ({}),
+  createPageJobDefinition: (input: { images: { gcsKey: string }[]; download: (key: string) => Promise<unknown> }) => {
+    const definition = fakeDefinition("page", () => ({ concepts: [ CONCEPT ], meta: { title: "Biology", description: "Cells", grade: null, discipline: null } }))()
+    return {
+      ...definition,
+      run: async (ctx: { apiKey: string; job: { inputIds: string[] } }) => {
+        await input.download(input.images[0].gcsKey)
+        const result = await definition.run(ctx)
+        const ocr = { language: "en", title: "T", text: "t", confidence: 0.9, visual_elements: [] }
+        return { ...result, output: { ...result.output as object, pages: ctx.job.inputIds.map(imageId => ({ imageId, ocr })) } }
+      },
+    }
+  },
 }))
 vi.mock("@/lib/jobs/questionJob", () => ({
   createQuestionJobDefinition: fakeDefinition("question", () => ({ type: "flashcard", content: { front: "f", back: "b", back_explanation: "e", asset_hint: { needed: false, type: null, description: null } } })),
@@ -109,8 +110,7 @@ beforeEach(async () => {
   h.keysSeenByRun.length = 0
   h.downloads.length = 0
   h.logs.length = 0
-  h.failConcepts = false
-  h.failOcr = false
+  h.failPage = false
   vi.mocked(serverPorts).mockClear()
   await prisma.question.deleteMany()
   await prisma.concept.deleteMany()
@@ -137,7 +137,7 @@ describe("POST /api/preps/generate", () => {
     expect(serverPorts).toHaveBeenCalledTimes(1)
     expect(vi.mocked(serverPorts).mock.calls[0][0]).toBe(API_KEY)
     expect(h.downloads).toEqual([ `prep-pages/${prep.id}/page-0.png` ])
-    expect(h.ran.slice(0, 4)).toEqual([ "ocr", "concepts.extract", "prep.meta", "concepts" ])
+    expect(h.ran[0]).toBe("page")
     expect(await prisma.question.count({ where: { prepId: prep.id } })).toBe(5)
     expect(await prisma.job.count({ where: { prepId: prep.id, status: { not: "executed" } } })).toBe(0)
   })
@@ -208,11 +208,11 @@ describe("POST /api/preps/generate", () => {
 
   it("keeps the API key out of every DB row, log, and payload", async () => {
     const { prep } = await makePrep()
-    h.failConcepts = true
+    h.failPage = true
 
     await post({ apiKey: API_KEY, prepId: prep.id, target: TARGET })
     await runAfter()
-    h.failConcepts = false
+    h.failPage = false
     await post({ apiKey: API_KEY, prepId: prep.id, target: TARGET })
     await runAfter()
 
@@ -233,18 +233,18 @@ describe("POST /api/preps/generate", () => {
     expect(h.logs.join("\n")).not.toContain(API_KEY)
   })
 
-  it("keeps the API key out of every DB row and log when OCR fails and is resumed", async () => {
+  it("keeps the API key out of every DB row and log when the page job fails and is resumed", async () => {
     const { prep } = await makePrep()
-    h.failOcr = true
+    h.failPage = true
     await post({ apiKey: API_KEY, prepId: prep.id, target: TARGET })
     await runAfter()
     expect(h.ran).toEqual([])
-    expect(await prisma.job.count({ where: { prepId: prep.id, type: "ocr", status: "failed" } })).toBe(1)
+    expect(await prisma.job.count({ where: { prepId: prep.id, type: "page", status: "failed" } })).toBe(1)
 
-    h.failOcr = false
+    h.failPage = false
     await post({ apiKey: API_KEY, prepId: prep.id, target: TARGET })
     await runAfter()
-    expect(h.ran[0]).toBe("ocr")
+    expect(h.ran[0]).toBe("page")
     expect(h.keysSeenByRun[0]).toBe(API_KEY)
 
     const dump = JSON.stringify({
@@ -258,32 +258,28 @@ describe("POST /api/preps/generate", () => {
     expect(h.logs.join("\n")).not.toContain(API_KEY)
   })
 
-  it("resume re-runs only the incomplete steps", async () => {
+  it("resume re-executes the failed page job instead of planning a new one", async () => {
     const { prep } = await makePrep()
-    h.failConcepts = true
+    h.failPage = true
     await post({ apiKey: API_KEY, prepId: prep.id, target: TARGET })
     await runAfter()
-    expect(h.ran).toEqual([ "ocr", "concepts.extract", "prep.meta" ])
+    expect(h.ran).toEqual([])
 
-    h.failConcepts = false
+    h.failPage = false
     await post({ apiKey: API_KEY, prepId: prep.id, target: TARGET })
     await runAfter()
 
-    expect(h.ran.filter(type => type === "ocr")).toHaveLength(1)
-    expect(h.ran.filter(type => type === "concepts.extract")).toHaveLength(1)
-    expect(h.ran.filter(type => type === "concepts")).toHaveLength(1)
-    expect(await prisma.job.count({ where: { prepId: prep.id, type: "ocr" } })).toBe(1)
-    expect(await prisma.job.count({ where: { prepId: prep.id, type: "concepts.extract" } })).toBe(1)
-    expect(await prisma.job.count({ where: { prepId: prep.id, type: "concepts" } })).toBe(1)
+    expect(h.ran.filter(type => type === "page")).toHaveLength(1)
+    expect(await prisma.job.count({ where: { prepId: prep.id, type: "page", status: "executed" } })).toBe(1)
+    expect(await prisma.job.count({ where: { prepId: prep.id, type: "page" } })).toBe(1)
     expect(await prisma.question.count({ where: { prepId: prep.id } })).toBe(5)
   })
 
-  it("resumes an interrupted job (stale heartbeat) without re-planning finished steps", async () => {
+  it("resumes an interrupted job (stale heartbeat) without re-planning it", async () => {
     const { prep, image } = await makePrep()
-    await prisma.prepImage.update({ where: { id: image.id }, data: { ocrResult: { title: "T", text: "t", visual_elements: [] }, language: "en" } })
-    const extraction = await prisma.job.create({
+    const pageJob = await prisma.job.create({
       data: {
-        prepId: prep.id, type: "concepts.extract", status: "running", heartbeatAt: new Date(Date.now() - STALE_HEARTBEAT_MS - 1000),
+        prepId: prep.id, type: "page", status: "running", heartbeatAt: new Date(Date.now() - STALE_HEARTBEAT_MS - 1000),
         model: "m", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: "u1",
         inputs: { create: [ { entityType: "prepImage", entityId: image.id } ] },
       },
@@ -292,9 +288,8 @@ describe("POST /api/preps/generate", () => {
     expect((await post({ apiKey: API_KEY, prepId: prep.id, target: TARGET })).status).toBe(202)
     await runAfter()
 
-    expect(h.ran).not.toContain("ocr")
-    expect(h.ran.filter(type => type === "concepts.extract")).toHaveLength(1)
-    expect(await prisma.job.count({ where: { prepId: prep.id, type: "concepts.extract" } })).toBe(1)
-    expect((await prisma.job.findUniqueOrThrow({ where: { id: extraction.id } })).status).toBe("executed")
+    expect(h.ran.filter(type => type === "page")).toHaveLength(1)
+    expect(await prisma.job.count({ where: { prepId: prep.id, type: "page" } })).toBe(1)
+    expect((await prisma.job.findUniqueOrThrow({ where: { id: pageJob.id } })).status).toBe("executed")
   })
 })

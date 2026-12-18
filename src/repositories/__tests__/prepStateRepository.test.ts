@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma"
 import { ForbiddenError } from "@/repositories/errors"
 import * as prepImageRepository from "@/repositories/prepImageRepository"
 import * as prepRepository from "@/repositories/prepRepository"
-import { getPrepProgress, listConcepts, listJobGenerations, loadJobGenerations, loadPrepState, loadRejectedPageGenerations } from "@/repositories/prepStateRepository"
+import { getPrepProgress, listConcepts, listJobGenerations, loadJobGenerations, loadPrepState } from "@/repositories/prepStateRepository"
 
 const OWNER = "user-owner"
 
@@ -40,50 +40,23 @@ describe("prepStateRepository", () => {
         inputs: { create: [ { entityType: "prepImage", entityId: image.id } ] },
       },
     })
-    const extracted = { name: "Mitosis", description: "Cell division process in eukaryotes that yields two identical cells", importance: 0.9, misconceptions: [], language: "en" }
-    await job("concepts.extract", { status: "found", concepts: [ extracted ] })
-    const conceptsJob = await job("concepts")
-    await prisma.concept.create({ data: { language: "en", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], producedByJobId: conceptsJob.id } })
-    await addMeta(conceptsJob.id)
-    await job("prep.meta")
+    const pageJob = await job("page")
+    await prisma.concept.create({ data: { language: "en", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], producedByJobId: pageJob.id } })
+    await addMeta(pageJob.id)
     await job("question")
     await prisma.question.create({ data: { prepId: finished.id, language: "en", type: "flashcard", difficulty: "easy", content: {} } })
 
-    expect(await loadPrepState(finished.id)).toMatchObject({ prepMetaDone: true, questionCount: 1, questionJobCount: 1, images: [ { id: image.id, merge: "merged" } ] })
+    expect(await loadPrepState(finished.id)).toMatchObject({ questionCount: 1, questionJobCount: 1, images: [ { id: image.id, processed: true } ] })
   })
 
-  it("marks prep meta undone when a page was added after the latest meta job", async () => {
-    const prep = await prepRepository.createPrep(OWNER, { title: "Extended", language: "en" })
-    const first = await prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/page-0.jpg`)
-    await prisma.job.create({
-      data: {
-        prepId: prep.id, type: "prep.meta", status: "executed", model: "m", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER,
-        inputs: { create: [ { entityType: "prepImage", entityId: first.id } ] },
-      },
-    })
-    expect((await loadPrepState(prep.id)).prepMetaDone).toBe(true)
-
-    await prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/page-1.jpg`)
-
-    expect((await loadPrepState(prep.id)).prepMetaDone).toBe(false)
-  })
-
-  it("derives each page's merge state from its concepts jobs: none, planned or merged", async () => {
-    const prep = await prepRepository.createPrep(OWNER, { title: "Merges", language: "en" })
-    const [ none, planned, merged ] = await Promise.all([ "k1", "k2", "k3" ].map(key => prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/${key}`)))
-    const mergeJob = (status: "created" | "executed", imageId: string) => prisma.job.create({
-      data: {
-        prepId: prep.id, type: "concepts", status, model: "m", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER,
-        ...(status === "executed" ? { output: [] } : {}),
-        inputs: { create: [ { entityType: "prepImage", entityId: imageId } ] },
-      },
-    })
-    await mergeJob("created", planned.id)
-    await mergeJob("executed", merged.id)
+  it("marks an image processed once it has an OCR result", async () => {
+    const prep = await prepRepository.createPrep(OWNER, { title: "Pages", language: "en" })
+    const [ pending, done ] = await Promise.all([ "k1", "k2" ].map(key => prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/${key}`)))
+    await prisma.prepImage.update({ where: { id: done.id }, data: { ocrResult: { title: "T", text: "t", visual_elements: [] } } })
 
     const { images } = await loadPrepState(prep.id)
 
-    expect(images.map(image => [ image.id, image.merge ])).toEqual([ [ none.id, "none" ], [ planned.id, "planned" ], [ merged.id, "merged" ] ])
+    expect(images).toEqual([ { id: pending.id, processed: false }, { id: done.id, processed: true } ])
   })
 
   it("lists questions that need an asset and have neither an asset nor an asset job", async () => {
@@ -108,7 +81,7 @@ describe("prepStateRepository", () => {
   it("loads each concept with its job's generation calls, wasted ones included", async () => {
     const prep = await prepRepository.createPrep(OWNER, { title: "Concepts", language: "en" })
     const conceptsJob = await prisma.job.create({
-      data: { prepId: prep.id, type: "concepts", status: "executed", model: "gpt-5-nano", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER, output: [] },
+      data: { prepId: prep.id, type: "page", status: "executed", model: "gpt-5-nano", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER, output: [] },
     })
     await prisma.concept.create({ data: { language: "en", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], producedByJobId: conceptsJob.id } })
     await addMeta(conceptsJob.id)
@@ -117,7 +90,7 @@ describe("prepStateRepository", () => {
     const { concepts } = await loadPrepState(prep.id)
 
     expect(concepts).toHaveLength(1)
-    expect(concepts[0].generation).toMatchObject({ jobId: conceptsJob.id, type: "concepts", status: "executed", subject: "Mitosis", model: "gpt-5-nano", tier: "flex" })
+    expect(concepts[0].generation).toMatchObject({ jobId: conceptsJob.id, type: "page", status: "executed", subject: "Mitosis", model: "gpt-5-nano", tier: "flex" })
     expect(concepts[0].generation.calls[0].generatedAt).toBeInstanceOf(Date)
     expect(concepts[0].generation.calls.map(call => call.wasted).sort()).toEqual([ false, true ])
   })
@@ -125,7 +98,7 @@ describe("prepStateRepository", () => {
   it("gives a concept whose job made no LLM call an empty call list", async () => {
     const prep = await prepRepository.createPrep(OWNER, { title: "No meta", language: "en" })
     const conceptsJob = await prisma.job.create({
-      data: { prepId: prep.id, type: "concepts", status: "executed", model: "m", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER, output: [] },
+      data: { prepId: prep.id, type: "page", status: "executed", model: "m", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER, output: [] },
     })
     await prisma.concept.create({ data: { language: "en", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], producedByJobId: conceptsJob.id } })
 
@@ -138,7 +111,7 @@ describe("prepStateRepository", () => {
     async function generatedPrep() {
       const prep = await prepRepository.createPrep(OWNER, { title: "Generated", language: "en" })
       const job = await prisma.job.create({
-        data: { prepId: prep.id, type: "concepts", status: "executed", model: "gpt-5-nano", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER, output: [] },
+        data: { prepId: prep.id, type: "page", status: "executed", model: "gpt-5-nano", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER, output: [] },
       })
       await prisma.concept.create({ data: { language: "en", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], producedByJobId: job.id } })
       await addMeta(job.id)
@@ -174,15 +147,14 @@ describe("prepStateRepository", () => {
       },
     })
 
-    it("is null while only OCR jobs exist", async () => {
+    it("is null while no job exists", async () => {
       const prep = await prepRepository.createPrep(OWNER, { title: "Prep", language: "en" })
-      await addJob(prep.id, "ocr", "executed")
       expect(await getPrepProgress(prep.id)).toBeNull()
     })
 
-    it("reports a running or interrupted OCR job even before later jobs exist", async () => {
+    it("reports a running or interrupted page job even before later jobs exist", async () => {
       const prep = await prepRepository.createPrep(OWNER, { title: "Prep", language: "en" })
-      const job = await addJob(prep.id, "ocr", "running")
+      const job = await addJob(prep.id, "page", "running")
       await prisma.job.update({ where: { id: job.id }, data: { heartbeatAt: new Date() } })
       expect(await getPrepProgress(prep.id)).toMatchObject({ runState: "running", totalQuestions: 0 })
 
@@ -190,12 +162,12 @@ describe("prepStateRepository", () => {
       expect(await getPrepProgress(prep.id)).toMatchObject({ runState: "interrupted" })
     })
 
-    it("counts pages with an OCR result while OCR is running", async () => {
+    it("counts pages with an OCR result while the page job runs", async () => {
       const prep = await prepRepository.createPrep(OWNER, { title: "Prep", language: "en" })
       const first = await prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/k1`)
       await prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/k2`)
       await prisma.prepImage.update({ where: { id: first.id }, data: { ocrResult: { title: "T", text: "t", visual_elements: [] } } })
-      const job = await addJob(prep.id, "ocr", "running")
+      const job = await addJob(prep.id, "page", "running")
       await prisma.job.update({ where: { id: job.id }, data: { heartbeatAt: new Date() } })
 
       expect(await getPrepProgress(prep.id)).toMatchObject({ runState: "running", totalPages: 2, ocrPages: 1 })
@@ -203,7 +175,7 @@ describe("prepStateRepository", () => {
 
     it("counts question jobs by status and reports whether concepts exist", async () => {
       const prep = await prepRepository.createPrep(OWNER, { title: "Prep", language: "en" })
-      const conceptsJob = await addJob(prep.id, "concepts", "executed")
+      const conceptsJob = await addJob(prep.id, "page", "executed")
       await prisma.concept.create({ data: { language: "en", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], producedByJobId: conceptsJob.id } })
       await addJob(prep.id, "question", "executed")
       await addJob(prep.id, "question", "executed")
@@ -238,22 +210,6 @@ describe("prepStateRepository", () => {
     })
   })
 
-  it("keys a rejected page's wasted OCR calls by image id, one job accumulating retries", async () => {
-    const prep = await prepRepository.createPrep(OWNER, { title: "P", language: "en" })
-    const [ rejected, clean ] = await Promise.all([ "a", "b" ].map(key => prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/${key}`)))
-    const ocrJob = (imageId: string) => prisma.job.create({
-      data: { prepId: prep.id, type: "ocr", status: "failed", model: "m", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER, inputs: { create: [ { entityType: "prepImage", entityId: imageId } ] } },
-    })
-    const wastedJob = await ocrJob(rejected.id)
-    await addMeta(wastedJob.id, true)
-    await addMeta(wastedJob.id, true)
-    await addMeta((await ocrJob(clean.id)).id)
-
-    const generations = await loadRejectedPageGenerations(prep.id)
-    expect(Object.keys(generations)).toEqual([ rejected.id ])
-    expect(generations[rejected.id]).toMatchObject({ jobId: wastedJob.id, type: "ocr", status: "failed", subject: "Page 1", calls: [ { wasted: true }, { wasted: true } ] })
-  })
-
   describe("loadJobGenerations", () => {
     const createJob = (prepId: string, data: { type: string; questionType?: string; difficulty?: string; inputs?: string[] }) => prisma.job.create({
       data: {
@@ -264,19 +220,16 @@ describe("prepStateRepository", () => {
 
     it("describes each job's subject by type", async () => {
       const prep = await prepRepository.createPrep(OWNER, { title: "P", language: "en" })
-      await prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/a`)
+      const first = await prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/a`)
       const second = await prepImageRepository.createImage(OWNER, prep.id, `prep-pages/${prep.id}/b`)
-      const ocr = await createJob(prep.id, { type: "ocr", inputs: [ second.id ] })
+      const page = await createJob(prep.id, { type: "page", inputs: [ first.id, second.id ] })
       const question = await createJob(prep.id, { type: "question", questionType: "flashcard", difficulty: "easy" })
-      const concepts = await createJob(prep.id, { type: "concepts" })
-      await prisma.concept.create({ data: { language: "en", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], producedByJobId: concepts.id } })
-      await Promise.all([ ocr, question, concepts ].map(job => addMeta(job.id)))
+      await Promise.all([ page, question ].map(job => addMeta(job.id)))
 
       const generations = await loadJobGenerations(prep.id)
 
-      expect(generations[ocr.id]).toMatchObject({ type: "ocr", status: "executed", subject: "Page 2" })
+      expect(generations[page.id]).toMatchObject({ type: "page", status: "executed", subject: "Pages 1, 2" })
       expect(generations[question.id]).toMatchObject({ type: "question", subject: "flashcard · easy" })
-      expect(generations[concepts.id]).toMatchObject({ type: "concepts", subject: "Mitosis" })
     })
 
     it("includes a failed job that made no calls, with its reason and update time", async () => {

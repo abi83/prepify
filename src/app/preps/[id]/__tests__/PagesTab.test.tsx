@@ -28,7 +28,7 @@ vi.mock("@/lib/jobs/client/clientExecution", () => ({ runGeneration: vi.fn() }))
 vi.mock("@/app/preps/[id]/PageCard", () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }))
 vi.mock("@/app/preps/[id]/PageSection", () => ({ default: () => <div>accepted</div> }))
 
-const rejected = (n: number): PageEntry => ({ verdict: "rejected", imageId: `img${n}`, number: n, gcsKey: `k${n}`, reason: "boom", generation: null })
+const rejected = (n: number): PageEntry => ({ verdict: "rejected", imageId: `img${n}`, number: n, gcsKey: `k${n}`, reason: "boom" })
 const accepted: PageEntry = { verdict: "accepted", generation: null, page: { page: 1, gcsKey: "k1", language: "en", title: "T", text: "x", visual_elements: [] } }
 
 const renderTab = (pages: PageEntry[], images: Partial<PrepImage>[] = []) => render(<PagesTab {...{ prep: { id: "p1" }, pages, images, expectRun: vi.fn() } as unknown as PrepTabProps} />)

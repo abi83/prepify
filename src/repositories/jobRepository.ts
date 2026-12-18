@@ -5,13 +5,13 @@ import { Prisma, type Job as JobRow } from "@prisma/client"
 import type { StepMeta } from "@/core/cost"
 import { MAX_JOB_ATTEMPTS, type ExecutionConfig, type Job, type JobOutcome, type JobStatus, type QuestionSpec } from "@/core/job"
 import { resolveLanguage } from "@/core/lib/language"
+import { parseRejectedPages } from "@/core/lib/pageFailures"
 import { derivePrepStatus } from "@/core/lib/prepStatus"
 import type { Store } from "@/core/ports"
 import { prisma } from "@/lib/prisma"
 import { toGenerationMeta } from "@/types/generationMeta"
-import { parseJobOutput, type AssetOutput, type OcrJobOutput, type PrepMetaOutput } from "@/types/jobOutputs"
-import { ASSET_JOB_TYPE, CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE, OCR_JOB_TYPE, PREP_META_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
-import type { StoredConcept } from "@/types/pipeline"
+import { parseJobOutput, type AssetOutput, type OcrJobOutput, type PageJobOutput } from "@/types/jobOutputs"
+import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { OcrResult } from "@/types/prep"
 import { difficultySchema, type GeneratedQuestion } from "@/types/questions"
 
@@ -51,10 +51,8 @@ export async function interruptStaleJobs(where: Prisma.JobWhereInput = {}): Prom
   })
 }
 
-/** Looks up which Prep owns a job input entity (ADR point 4). `question` (the `asset` job's input) is looked up directly. `prepImage` (produced by the
- *  `ocr` job, #270) and `concept` (produced by the `concepts` merge job, #272 — via its
- *  `producedByJob`, since `Concept` has no direct `prepId`) are the only input entity types
- *  any job produces today — a new one (#273's questions) adds a branch here, not a schema change. */
+/** Looks up which Prep owns a job input entity (ADR point 4). `question` (the `asset` job's input) is looked up directly. `prepImage` (processed by the
+ *  `page` job) and `concept` (produced by it — via its `producedByJob`, since `Concept` has no direct `prepId`) are the other input entity types. */
 async function findInputOwner(entityId: string): Promise<{ entityType: string; prepId: string } | null> {
   const image = await prisma.prepImage.findUnique({ where: { id: entityId }, select: { prepId: true } })
   if (image) return { entityType: "prepImage", prepId: image.prepId }
@@ -355,12 +353,12 @@ export async function forceRetryJob(actorId: string, jobId: string): Promise<voi
   })
 }
 
-/** Explicit user retry of failed pages: hands the OCR jobs of `imageIds` back to resume with a fresh attempt budget. Other jobs are untouched. Returns how many were reset. */
+/** Explicit user retry of failed pages: hands the failed `page` jobs covering `imageIds` back to resume with a fresh attempt budget; finished steps are reused. Other jobs are untouched. Returns how many were reset. */
 export async function retryFailedPages(actorId: string, prepId: string, imageIds: string[]): Promise<number> {
   await assertOwnsPrep(actorId, prepId)
   return prisma.$transaction(async tx => {
     const result = await tx.job.updateMany({
-      where: { prepId, type: OCR_JOB_TYPE, status: "failed", inputs: { some: { entityId: { in: imageIds } } } },
+      where: { prepId, type: PAGE_JOB_TYPE, status: "failed", inputs: { some: { entityId: { in: imageIds } } } },
       data: { status: "interrupted", attempts: 0, failureReason: null },
     })
     if (result.count > 0) await syncPrepStatus(tx, prepId)
@@ -381,19 +379,17 @@ type JobWithInputs = JobRow & { inputs: { entityId: string }[] }
 
 /** Runs inside `commitJob`'s transaction, after the conditional status update won. */
 const DOMAIN_WRITERS: Record<string, (tx: Prisma.TransactionClient, job: JobWithInputs, output: never) => Promise<unknown>> = {
-  [OCR_JOB_TYPE]: writeOcrOutput,
-  // A page's outcome stays in `Job.output`; `loadPrepState` reads it back from there.
-  [CONCEPTS_EXTRACT_JOB_TYPE]: async () => {},
-  [CONCEPTS_JOB_TYPE]: writeConceptsOutput,
-  [PREP_META_JOB_TYPE]: writePrepMetaOutput,
+  [PAGE_JOB_TYPE]: writePageOutput,
   [QUESTION_JOB_TYPE]: writeQuestionOutput,
   [ASSET_JOB_TYPE]: writeAssetOutput,
 }
 
 /** Writes an outcome's domain rows and `GenerationMeta` rows (wasted ones flagged) for `job`. */
 async function writeDomainRows(tx: Prisma.TransactionClient, job: JobWithInputs, outcome: JobOutcome<unknown>): Promise<void> {
-  if (outcome.status === "failed" && job.type === OCR_JOB_TYPE) {
-    await tx.prepImage.update({ where: { id: job.inputs[0].entityId }, data: { status: "failed", error: outcome.failureReason } })
+  if (outcome.status === "failed" && job.type === PAGE_JOB_TYPE) {
+    for (const { imageId, error } of parseRejectedPages(outcome.failureReason)) {
+      await tx.prepImage.update({ where: { id: imageId }, data: { status: "failed", error } })
+    }
   }
   if (outcome.status === "executed") {
     const write = DOMAIN_WRITERS[job.type]
@@ -404,33 +400,31 @@ async function writeDomainRows(tx: Prisma.TransactionClient, job: JobWithInputs,
   await tx.generationMeta.createMany({ data: outcome.wastedMetas.map(meta => toGenerationMeta(job.id, meta, true)) })
 }
 
+/** Writes each page's OCR result and language onto its `PrepImage`, the new concepts, and the prep's title/description/grade/discipline. */
+async function writePageOutput(tx: Prisma.TransactionClient, job: JobWithInputs, output: PageJobOutput) {
+  for (const { imageId, ocr } of output.pages) await writeOcrOutput(tx, job, imageId, ocr)
+  if (output.concepts.length > 0) {
+    await tx.concept.createMany({ data: output.concepts.map(c => ({
+      name: c.name,
+      description: c.description,
+      importance: c.importance,
+      misconceptions: c.misconceptions,
+      language: c.language,
+      producedByJobId: job.id,
+    })) })
+  }
+  const { title, description, grade, discipline } = output.meta
+  const language = resolveLanguage(output.pages.map(page => page.ocr))
+  await tx.prep.update({ where: { id: job.prepId }, data: { title, description, grade, discipline, language } })
+}
+
 /** Writes the OCR text/visual elements and detected language straight onto the target `PrepImage` row (ADR point 6, no staging). */
-function writeOcrOutput(tx: Prisma.TransactionClient, job: JobWithInputs, output: OcrJobOutput) {
+function writeOcrOutput(tx: Prisma.TransactionClient, job: JobWithInputs, imageId: string, output: OcrJobOutput) {
   const result: OcrResult = { title: output.title, text: output.text, visual_elements: output.visual_elements }
   return tx.prepImage.update({
-    where: { id: job.inputs[0].entityId },
+    where: { id: imageId },
     data: { ocrResult: result as unknown as Prisma.InputJsonValue, language: output.language, producedByJobId: job.id, status: "done", error: null },
   })
-}
-
-/** Creates one `Concept` row per merged concept, and records their language on the `Prep`. */
-async function writeConceptsOutput(tx: Prisma.TransactionClient, job: JobWithInputs, output: StoredConcept[]) {
-  if (output.length === 0) return
-  await tx.concept.createMany({ data: output.map(c => ({
-    name: c.name,
-    description: c.description,
-    importance: c.importance,
-    misconceptions: c.misconceptions,
-    language: c.language,
-    producedByJobId: job.id,
-  })) })
-  await tx.prep.update({ where: { id: job.prepId }, data: { language: resolveLanguage(output) } })
-}
-
-/** Writes title/description/grade/discipline onto the job's `Prep` row. */
-function writePrepMetaOutput(tx: Prisma.TransactionClient, job: JobWithInputs, output: PrepMetaOutput) {
-  const { title, description, grade, discipline } = output
-  return tx.prep.update({ where: { id: job.prepId }, data: { title, description, grade, discipline } })
 }
 
 /** Creates the `Question` row, typed by the job's `questionType`/`difficulty`, in its input concepts' language. */

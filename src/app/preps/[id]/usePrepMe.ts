@@ -5,7 +5,7 @@ import { updatePrep } from "@/actions/preps"
 import { BYOK_TEXT_HARD_LIMIT } from "@/core/lib/config"
 import type { GenerationConfig } from "@/core/lib/generationConfig"
 import { getGenerationConfig } from "@/lib/generationConfigStorage"
-import { runOcr } from "@/lib/jobs/client/clientExecution"
+import { runPages } from "@/lib/jobs/client/clientExecution"
 import { consoleLogger } from "@/lib/logger"
 import { clientSampler } from "@/lib/sampler/clientSampler"
 import { ocrResultSchema } from "@/types/prep"
@@ -37,7 +37,7 @@ export function usePrepMe(prepId: string, imageCount: number, onServerRunStarted
     setPhase("ocr")
     setOcrProgress({ done: 0, total: imageCount })
 
-    await runOcr({
+    await runPages({
       actorId,
       prepId,
       apiKey: keyConfig.key,
@@ -48,7 +48,7 @@ export function usePrepMe(prepId: string, imageCount: number, onServerRunStarted
       logger: consoleLogger,
       sampler: clientSampler,
       onProgress: event => {
-        if (event.stage === "ocr") setOcrProgress({ done: event.done, total: event.total })
+        if (event.stage === "page") setOcrProgress({ done: event.done, total: event.total })
       },
     })
 

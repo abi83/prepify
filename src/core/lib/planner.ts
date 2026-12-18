@@ -3,7 +3,7 @@
  * isolation, like `taskBuilder.ts`.
  */
 import type { QuestionSpec } from "@/core/job"
-import { ASSET_JOB_TYPE, CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE, OCR_JOB_TYPE, PREP_META_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { Concept } from "@/types/pipeline"
 import type { PrepState } from "@/types/prepState"
 
@@ -30,50 +30,19 @@ export interface JobSpec {
 }
 
 /**
- * Extraction for every page first, then one merge at a time in upload order: a page merges into the
- * concepts stored so far, so it waits for the pages before it. `null` once every found page is merged.
- * A merged page is never re-extracted: preps merged before extraction jobs existed have none.
- */
-function nextConceptsJobs(images: PrepState["images"]): JobSpec[] | null {
-  const pending = images.filter(image => image.concepts.status === "pending" && image.merge !== "merged")
-  if (pending.length > 0) {
-    return pending.map(image => ({ type: CONCEPTS_EXTRACT_JOB_TYPE, inputIds: [ image.id ], question: null }))
-  }
-  const next = images.find(image => image.concepts.status === "found" && image.merge !== "merged")
-  if (!next) return null
-  if (next.merge === "planned") return []
-  return [ { type: CONCEPTS_JOB_TYPE, inputIds: [ next.id ], question: null } ]
-}
-
-/** Throws when the planner stopped because no page yielded concepts, naming why. Call once it has nothing left to plan. */
-export function assertConceptsFound(state: PrepState): void {
-  if (state.images.length === 0 || state.concepts.length > 0) return
-  const reasons = state.images.flatMap(image => image.concepts.status === "empty" ? [ image.concepts.reason ] : [])
-  throw new Error(`No concepts found in any page (${[ ...new Set(reasons) ].join(", ")})`)
-}
-
-/**
- * The jobs for the next unmet stage: OCR → concept extraction (per page) → concepts merge (per page, in
- * order) → question tasks → one asset job per question that needs one. `prep.meta` reads raw OCR text, so it
- * is planned with the first stage after OCR and runs alongside it. Empty when the prep has no images
- * to start from, every page came up empty (see `assertConceptsFound`), or its question and asset
+ * The jobs for the next unmet stage: one `page` job over the images not yet processed → question tasks → one asset job
+ * per question that needs one. Empty when the prep has no images, or its question and asset
  * jobs are already planned — unfinished ones are resumed, not topped up to `target`.
  * A `target.additionalQuestions` request instead plans that many new question jobs, unless jobs are unfinished.
  */
 export function nextJobs(state: PrepState, target: PlanTarget): JobSpec[] {
-  const pendingImages = state.images.filter(image => !image.ocrDone)
-  if (pendingImages.length > 0) {
-    return pendingImages.map(image => ({ type: OCR_JOB_TYPE, inputIds: [ image.id ], question: null }))
-  }
+  const pending = state.images.filter(image => !image.processed)
+  if (pending.length > 0) return [ { type: PAGE_JOB_TYPE, inputIds: pending.map(image => image.id), question: null } ]
   if (state.images.length === 0) return []
-
-  const meta: JobSpec[] = state.prepMetaDone ? [] : [ { type: PREP_META_JOB_TYPE, inputIds: state.images.map(image => image.id), question: null } ]
-  return [ ...nextStageJobs(state, target), ...meta ]
+  return nextStageJobs(state, target)
 }
 
 function nextStageJobs(state: PrepState, target: PlanTarget): JobSpec[] {
-  const conceptsJobs = nextConceptsJobs(state.images)
-  if (conceptsJobs) return conceptsJobs
   if (state.concepts.length === 0) return []
 
   const requested = target.additionalQuestions

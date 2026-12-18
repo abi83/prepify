@@ -27,11 +27,6 @@ export async function listJobGenerations(prepId: string): Promise<Record<string,
   return prepStateRepository.listJobGenerations(await currentUserId(), prepId)
 }
 
-export async function loadMyRejectedPageGenerations(prepId: string): Promise<Record<string, JobGeneration>> {
-  await assertOwnsPrep(prepId)
-  return prepStateRepository.loadRejectedPageGenerations(prepId)
-}
-
 export async function getMyPrepProgress(prepId: string): Promise<PrepProgress | null> {
   await assertOwnsPrep(prepId)
   return prepStateRepository.getPrepProgress(prepId)

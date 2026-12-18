@@ -30,7 +30,7 @@ async function makeJob(status: "created" | "running" | "interrupted" | "failed",
   const image = await prepImageRepository.createImage(USER, prep.id, `prep-pages/${prep.id}/key`)
   const job = await prisma.job.create({
     data: {
-      prepId: prep.id, type: "ocr", status, heartbeatAt, attempts, ...CONFIG, createdBy: USER,
+      prepId: prep.id, type: "page", status, heartbeatAt, attempts, ...CONFIG, createdBy: USER,
       failureReason: status === "failed" ? "boom" : null,
       inputs: { create: [ { entityType: "prepImage", entityId: image.id } ] },
     },
@@ -141,11 +141,11 @@ describe("running and interrupted jobs", () => {
     expect((await listUnfinishedJobs(USER, prep.id)).map(j => j.id)).toEqual([ job.id ])
   })
 
-  it("retryFailedPages resets only the given pages' OCR jobs and refuses a non-owner", async () => {
+  it("retryFailedPages resets only the failed page jobs covering the given pages and refuses a non-owner", async () => {
     const { prep, job } = await makeJob("failed", null, MAX_JOB_ATTEMPTS)
     const otherImage = await prepImageRepository.createImage(USER, prep.id, `prep-pages/${prep.id}/other`)
     const otherOcr = await prisma.job.create({
-      data: { prepId: prep.id, type: "ocr", status: "failed", attempts: MAX_JOB_ATTEMPTS, failureReason: "boom", ...CONFIG, createdBy: USER, inputs: { create: [ { entityType: "prepImage", entityId: otherImage.id } ] } },
+      data: { prepId: prep.id, type: "page", status: "failed", attempts: MAX_JOB_ATTEMPTS, failureReason: "boom", ...CONFIG, createdBy: USER, inputs: { create: [ { entityType: "prepImage", entityId: otherImage.id } ] } },
     })
     const question = await prisma.job.create({
       data: { prepId: prep.id, type: "question", status: "failed", attempts: MAX_JOB_ATTEMPTS, failureReason: "boom", ...CONFIG, createdBy: USER },

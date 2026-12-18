@@ -21,10 +21,10 @@ import type { PageEntry } from "./tabs/types"
 import { usePrepMe } from "./usePrepMe"
 import { useRunProgress } from "./useRunProgress"
 
-function toPageEntry(img: PrepImage, number: number, generations: Record<string, JobGeneration>, rejectedGenerations: Record<string, JobGeneration>): PageEntry | null {
+function toPageEntry(img: PrepImage, number: number, generations: Record<string, JobGeneration>): PageEntry | null {
   if (img.status === "failed") {
     if (!img.error) throw new Error(`PrepImage ${img.id} failed without an error`)
-    return { verdict: "rejected", imageId: img.id, number, gcsKey: img.gcsKey, reason: describeOcrError(img.error), generation: rejectedGenerations[img.id] ?? null }
+    return { verdict: "rejected", imageId: img.id, number, gcsKey: img.gcsKey, reason: describeOcrError(img.error) }
   }
   if (img.ocrResult === null) return null
   if (!img.language) throw new Error(`PrepImage ${img.id} has an OCR result but no language`)
@@ -32,9 +32,9 @@ function toPageEntry(img: PrepImage, number: number, generations: Record<string,
   return { verdict: "accepted", page, generation: generationOf(img.producedByJobId, generations) }
 }
 
-function toPages(images: PrepImage[], generations: Record<string, JobGeneration>, rejectedGenerations: Record<string, JobGeneration>): PageEntry[] {
+function toPages(images: PrepImage[], generations: Record<string, JobGeneration>): PageEntry[] {
   return images
-    .map((img, i) => toPageEntry(img, i + 1, generations, rejectedGenerations))
+    .map((img, i) => toPageEntry(img, i + 1, generations))
     .filter(entry => entry !== null)
 }
 
@@ -53,7 +53,6 @@ interface Props {
   images: PrepImage[]
   generations: Record<string, JobGeneration>
   /** Wasted OCR calls by rejected image id. */
-  rejectedGenerations: Record<string, JobGeneration>
 }
 
 export default function PrepPage({
@@ -68,7 +67,6 @@ export default function PrepPage({
   concepts,
   images,
   generations,
-  rejectedGenerations,
 }: Props) {
   const { searchParams, set: setUrlParams } = useUrlParams()
 
@@ -128,7 +126,7 @@ export default function PrepPage({
         expectRun,
         concepts,
         images,
-        pages: toPages(images, generations, rejectedGenerations),
+        pages: toPages(images, generations),
         generations,
         generationOfQuestion: q => generationOf(q.producedByJobId, generations),
         generationOfFlashcard: i => generationOf(flashcardQuestions[i].producedByJobId, generations),

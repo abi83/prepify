@@ -5,7 +5,7 @@ import { listMyAssets } from "@/actions/assets"
 import { listMyAttempts } from "@/actions/attempts"
 import { listMyPrepImages } from "@/actions/prepImages"
 import { getMyPrep, getPrepCost, getPrepTokens } from "@/actions/preps"
-import { getMyPrepProgress, listConcepts, listJobGenerations, loadMyRejectedPageGenerations } from "@/actions/prepState"
+import { getMyPrepProgress, listConcepts, listJobGenerations } from "@/actions/prepState"
 import { listMyQuestions } from "@/actions/questions"
 import { ErrorState } from "@/components/ErrorState"
 import { Button } from "@/components/ui/button"
@@ -43,7 +43,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     throw e
   }
 
-  const [ questions, attempts, progress, tokensUsed, costUsd, concepts, images, generations, rejectedGenerations ] = await Promise.all([
+  const [ questions, attempts, progress, tokensUsed, costUsd, concepts, images, generations ] = await Promise.all([
     listMyQuestions(id),
     listMyAttempts(id),
     getMyPrepProgress(id),
@@ -52,7 +52,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     listConcepts(id),
     listMyPrepImages(id),
     listJobGenerations(id),
-    loadMyRejectedPageGenerations(id),
   ])
 
   const assets = questions.length > 0 ? await listMyAssets(questions.map(q => q.id)) : []
@@ -70,7 +69,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       concepts={concepts}
       images={images}
       generations={generations}
-      rejectedGenerations={rejectedGenerations}
     />
   )
 }
