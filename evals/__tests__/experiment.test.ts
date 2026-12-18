@@ -29,6 +29,14 @@ describe("loadExperiment", () => {
     expect((await load(YAML)).judge.baseUrl).toBeUndefined()
   })
 
+  it("parses an Azure judge section and rejects an incomplete one", async () => {
+    const azure = "  azure: { endpoint: \"https://westeurope.api.cognitive.microsoft.com/\", deployment: d, apiVersion: 2024-12-01-preview }\n"
+    expect((await load(YAML.replace("  metric: text\n", `  metric: text\n${azure}`))).judge.azure).toEqual({
+      endpoint: "https://westeurope.api.cognitive.microsoft.com/", deployment: "d", apiVersion: "2024-12-01-preview",
+    })
+    await expect(load(YAML.replace("  metric: text\n", "  metric: text\n  azure: { deployment: d }\n"))).rejects.toThrow()
+  })
+
   it("accepts GCS buckets and an artifacts bucket", async () => {
     const experiment = await load(YAML.replace("{ dir: ./samples }", "{ bucket: s }") + "artifactsBucket: a\n")
     expect(experiment.samples).toEqual({ bucket: "s" })

@@ -6,12 +6,14 @@ import { describe, expect, it, vi } from "vitest"
 
 import { resolveCliConfig } from "@/cli/config"
 import { apiKeyEnv, createCliLlm, runCli } from "@/cli/root"
+import { AzureLlm } from "@/lib/llm/azureLlm"
 import { GeminiLlm } from "@/lib/llm/geminiLlm"
 import { testCatalog } from "@/test/modelCatalog"
 
 const constructed = vi.hoisted(() => vi.fn())
 
-vi.mock("@/lib/llm/openAiLlm", () => ({
+vi.mock("@/lib/llm/openAiLlm", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/llm/openAiLlm")>(),
   OpenAiLlm: class {
     constructor(args: unknown) { constructed(args) }
     complete(): never { throw new Error("stop") }
@@ -44,6 +46,25 @@ describe("CLI provider selection", () => {
     expect(createCliLlm(gemini, "k", testCatalog)).toBeInstanceOf(GeminiLlm)
     expect(createCliLlm(openai, "k", testCatalog)).not.toBeInstanceOf(GeminiLlm)
     expect(createCliLlm(local, "k", testCatalog)).not.toBeInstanceOf(GeminiLlm)
+  })
+
+  it("selects Azure for an Azure model with llm.azure and reads AZURE_OPENAI_API_KEY", () => {
+    const azure = resolveCliConfig({ llm: { model: "azure/gpt-5.4", azure: { endpoint: "https://e.example.com", deployment: "d", apiVersion: "v" } } })
+    expect(apiKeyEnv(azure, testCatalog)).toBe("AZURE_OPENAI_API_KEY")
+    expect(createCliLlm(azure, "k", testCatalog)).toBeInstanceOf(AzureLlm)
+  })
+
+  it("rejects an Azure model without llm.azure, or llm.azure on a non-Azure model", () => {
+    expect(() => createCliLlm(resolveCliConfig({ llm: { model: "azure/gpt-5.4" } }), "k", testCatalog)).toThrow(/set llm.azure/)
+    const azure = { endpoint: "https://e.example.com", deployment: "d", apiVersion: "v" }
+    expect(() => createCliLlm(resolveCliConfig({ llm: { model: "gpt-5-nano", azure } }), "k", testCatalog)).toThrow(/llm.azure is set/)
+  })
+
+  it("validates the tier against the model's provider", () => {
+    const azure = { endpoint: "https://e.example.com", deployment: "d", apiVersion: "v" }
+    expect(() => createCliLlm(resolveCliConfig({ llm: { model: "azure/gpt-5.4", tier: "flex", azure } }), "k", testCatalog)).toThrow(/Tier "flex" is not available/)
+    expect(() => createCliLlm(resolveCliConfig({ llm: { model: "azure/gpt-5.4", tier: "default", azure } }), "k", testCatalog)).not.toThrow()
+    expect(() => createCliLlm(resolveCliConfig({ llm: { model: "gpt-5-nano", tier: "flex" } }), "k", testCatalog)).not.toThrow()
   })
 
   it("fails on a model missing from the catalog", () => {

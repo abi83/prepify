@@ -15,7 +15,7 @@ const USAGE = `Usage:
       Run the whole pipeline: OCR, then everything else the target needs.
 Images are read from <prepDir>/images; jobs and logs are written next to them.
 Samples always go to ./data/samples/{agent}/{promptHash}/{model}/{id}.json, whatever the <prepDir>.
-API key (run, all): GEMINI_API_KEY for Gemini models, otherwise OPENAI_API_KEY (any non-empty value for local endpoints).
+API key (run, all): AZURE_OPENAI_API_KEY for Azure models (set llm.azure), GEMINI_API_KEY for Gemini models, otherwise OPENAI_API_KEY (any non-empty value for local endpoints).
 Config file: YAML overrides for llm, job, run, log and target; see src/cli/config.ts.
 Unfinished jobs keep the config they were created with — use a fresh <prepDir> to apply new settings.`
 

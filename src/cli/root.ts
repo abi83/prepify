@@ -3,11 +3,12 @@ import path from "path"
 import type { Job } from "@/core/job"
 import type { Llm } from "@/core/ports"
 import { createNextJobs, runCreatedJobs, runGeneration, untracked, type GenerationProgress, type RunnerPorts } from "@/lib/jobs/generation"
+import { AzureLlm, type AzureConnection } from "@/lib/llm/azureLlm"
 import { GeminiLlm } from "@/lib/llm/geminiLlm"
 import { OpenAiLlm } from "@/lib/llm/openAiLlm"
-import { providerOf } from "@/lib/llm/provider"
 import { createLogger } from "@/lib/logger/core"
 import { createFileTransport } from "@/lib/logger/fileTransport"
+import { rateFor, requireModel } from "@/lib/modelCatalog"
 import { loadModelCatalog } from "@/lib/modelCatalogFile"
 import { createDiskSampler } from "@/lib/sampler/diskSampler"
 import type { ModelCatalog } from "@/types/modelCatalog"
@@ -32,21 +33,40 @@ export interface CliOptions {
   onProgress?: (progress: GenerationProgress) => void
 }
 
-const isGemini = ({ llm }: CliConfig, catalog: ModelCatalog) => !llm.baseUrl && providerOf(catalog, llm.model) === "gemini"
+type CliProvider = "azure" | "gemini" | "openai"
+
+/** The client kind for the config's model; throws on an unlisted tier or settings that don't fit the model's provider. */
+function cliProvider({ llm }: CliConfig, catalog: ModelCatalog): CliProvider {
+  const { provider } = requireModel(catalog, llm.model)
+  rateFor(catalog, llm.model, llm.tier)
+  if (provider === "azure") {
+    if (!llm.azure) throw new Error(`Model "${llm.model}" is served by Azure: set llm.azure (endpoint, deployment, apiVersion)`)
+    if (llm.baseUrl) throw new Error("llm.baseUrl cannot be combined with an Azure model")
+    return "azure"
+  }
+  if (llm.azure) throw new Error(`llm.azure is set but model "${llm.model}" belongs to "${provider}"`)
+  return provider === "gemini" && !llm.baseUrl ? "gemini" : "openai"
+}
+
+const API_KEY_ENV: Record<CliProvider, string> = { azure: "AZURE_OPENAI_API_KEY", gemini: "GEMINI_API_KEY", openai: "OPENAI_API_KEY" }
 
 /** The env var holding the API key for the config's model. */
-export const apiKeyEnv = (config: CliConfig, catalog: ModelCatalog) => isGemini(config, catalog) ? "GEMINI_API_KEY" : "OPENAI_API_KEY"
+export const apiKeyEnv = (config: CliConfig, catalog: ModelCatalog) => API_KEY_ENV[cliProvider(config, catalog)]
 
-/** Gemini models use the Gemini API; everything else, including local servers via `baseUrl`, an OpenAI-compatible endpoint. */
+/** Azure and Gemini models use their own APIs; everything else, including local servers via `baseUrl`, an OpenAI-compatible endpoint. */
 export function createCliLlm(config: CliConfig, apiKey: string, catalog: ModelCatalog): Llm {
-  const { baseUrl, temperature, maxTokens } = config.llm
-  return isGemini(config, catalog) ? new GeminiLlm({ apiKey }) : new OpenAiLlm({ apiKey, baseUrl, temperature, maxTokens })
+  const { baseUrl, azure, temperature, maxTokens } = config.llm
+  const provider = cliProvider(config, catalog)
+  if (provider === "azure") return new AzureLlm({ apiKey, connection: azure as AzureConnection, temperature, maxTokens })
+  if (provider === "gemini") return new GeminiLlm({ apiKey })
+  return new OpenAiLlm({ apiKey, baseUrl, temperature, maxTokens })
 }
 
 const executionConfig =({ llm, job }: CliConfig) => ({ model: llm.model, tier: llm.tier, ...job })
 
 /** Plans the prep's next stage and persists it as `created` jobs carrying the config's llm/job settings; runs nothing. */
 export async function createCliJobs({ prepDir, config }: Pick<CliOptions, "prepDir" | "config">): Promise<Job[]> {
+  cliProvider(config, await loadModelCatalog())
   const prep = createFilePrep(prepDir)
   return createNextJobs(
     { store: prep.store, data: prep.data, listUnfinishedJobs: prep.listUnfinishedJobs },
@@ -59,6 +79,7 @@ async function createCliRoot(options: CliOptions) {
   const { prepDir, samplesRoot, apiKey, config } = options
   const prep = createFilePrep(prepDir)
   const catalog = await loadModelCatalog()
+  cliProvider(config, catalog)
   const ports: RunnerPorts = {
     store: prep.store,
     llm: options.llm ?? createCliLlm(config, apiKey, catalog),

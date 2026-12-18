@@ -17,6 +17,12 @@ describe("CLI config", () => {
     expect(resolveCliConfig({})).toEqual(DEFAULT_CLI_CONFIG)
   })
 
+  it("parses an azure llm section and rejects an incomplete one", () => {
+    const azure = { endpoint: "https://westeurope.api.cognitive.microsoft.com/", deployment: "d", apiVersion: "2024-12-01-preview" }
+    expect(resolveCliConfig({ llm: { model: "azure/gpt-5.4", azure } }).llm.azure).toEqual(azure)
+    expect(() => resolveCliConfig({ llm: { azure: { deployment: "d" } as never } })).toThrow()
+  })
+
   it("overrides per key and keeps the other defaults in the section", async () => {
     const config = await loadCliConfig(await writeConfig(`
 llm:

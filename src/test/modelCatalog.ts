@@ -27,6 +27,11 @@ export const testCatalog = parseModelCatalog({
       "gemini-3.1-flash-lite": { label: "Gemini 3.1 Flash-Lite", input: 0.25, cachedInput: 0.025, output: 1.50 },
     },
   },
+  azure: {
+    models: {
+      "azure/gpt-5.4": { label: "GPT-5.4 (Azure)", input: 0, cachedInput: 0, output: 0 },
+    },
+  },
   local: {
     models: {
       "local-model": { label: "local-model", input: 0, cachedInput: 0, output: 0 },
