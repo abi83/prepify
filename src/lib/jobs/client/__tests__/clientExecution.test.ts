@@ -31,6 +31,8 @@ vi.mock("@/actions/jobs", () => ({
     h.jobs.set(id, { ...(h.jobs.get(id) as object), ...outcome })
     return true
   },
+  loadCheckpoints: async () => ({}),
+  saveCheckpoint: async () => true,
   listUnfinishedJobs: async () => h.unfinished,
 }))
 vi.mock("@/actions/prepImages", () => ({

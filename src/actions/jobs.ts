@@ -1,6 +1,7 @@
 "use server"
 
 import type { ExecutionConfig, Job, JobOutcome, JobStatus, QuestionSpec } from "@/core/job"
+import type { AgentMeta } from "@/core/sampler"
 import { requireUserId } from "@/lib/currentUser"
 import * as jobRepository from "@/repositories/jobRepository"
 
@@ -24,6 +25,18 @@ export async function commitJob(jobId: string, fromStatus: JobStatus, outcome: J
   return store.commitJob(await requireUserId(), jobId, fromStatus, outcome)
 }
 
+export async function loadCheckpoints(jobId: string): Promise<Record<string, unknown>> {
+  return store.loadCheckpoints(await requireUserId(), jobId)
+}
+
+export async function saveCheckpoint(jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean> {
+  return store.saveCheckpoint(await requireUserId(), jobId, key, output, metas)
+}
+
+export async function clearCheckpoints(jobId: string): Promise<void> {
+  return store.clearCheckpoints(await requireUserId(), jobId)
+}
+
 export async function supersedeJob(jobId: string): Promise<void> {
   return store.supersedeJob(await requireUserId(), jobId)
 }
@@ -34,6 +47,10 @@ export async function retryTerminalJobs(prepId: string): Promise<number> {
 
 export async function retryJob(jobId: string): Promise<void> {
   return jobRepository.retryJob(await requireUserId(), jobId)
+}
+
+export async function forceRetryJob(jobId: string): Promise<void> {
+  return jobRepository.forceRetryJob(await requireUserId(), jobId)
 }
 
 export async function retryFailedPages(prepId: string, imageIds: string[]): Promise<number> {

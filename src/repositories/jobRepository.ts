@@ -1,9 +1,12 @@
+import { randomUUID } from "crypto"
+
 import { Prisma, type Job as JobRow } from "@prisma/client"
 
 import { MAX_JOB_ATTEMPTS, type ExecutionConfig, type Job, type JobOutcome, type JobStatus, type QuestionSpec } from "@/core/job"
 import { resolveLanguage } from "@/core/lib/language"
 import { derivePrepStatus } from "@/core/lib/prepStatus"
 import type { Store } from "@/core/ports"
+import type { AgentMeta } from "@/core/sampler"
 import { prisma } from "@/lib/prisma"
 import { toGenerationMeta } from "@/types/generationMeta"
 import { parseJobOutput, type AssetOutput, type OcrJobOutput, type PrepMetaOutput } from "@/types/jobOutputs"
@@ -36,7 +39,7 @@ export const RESUMABLE: Prisma.JobWhereInput = {
   ],
 }
 
-/** A `failed` job that used up its attempts — only an explicit user retry re-runs it. */
+/** A `failed` job that used up its attempts — automatic resume stops; an explicit user retry re-runs it. */
 export const TERMINAL: Prisma.JobWhereInput = { status: "failed", attempts: { gte: MAX_JOB_ATTEMPTS } }
 
 /** Persists `interrupted` on `running` jobs with a dead heartbeat — the lazy fallback for a runner that died
@@ -219,6 +222,34 @@ export function createPrismaStore(): Store {
       })
     },
 
+    async loadCheckpoints(actorId: string, jobId: string): Promise<Record<string, unknown>> {
+      await assertOwnsJob(actorId, jobId)
+      const rows = await prisma.jobCheckpoint.findMany({ where: { jobId }, select: { key: true, output: true } })
+      return Object.fromEntries(rows.map(row => [ row.key, row.output ]))
+    },
+
+    async saveCheckpoint(actorId: string, jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean> {
+      await assertOwnsJob(actorId, jobId)
+      return prisma.$transaction(async tx => {
+        // Touching the job row locks it, serializing this step with a concurrent job commit.
+        const open = await tx.job.updateMany({ where: { id: jobId, status: { notIn: [ "executed", "superseded" ] } }, data: { updatedAt: new Date() } })
+        const checkpointId = randomUUID()
+        const inserted = open.count === 1
+          ? await tx.jobCheckpoint.createMany({ data: [ { id: checkpointId, jobId, key, output: output as Prisma.InputJsonValue } ], skipDuplicates: true })
+          : { count: 0 }
+        const saved = inserted.count === 1
+        await tx.generationMeta.createMany({
+          data: metas.map(meta => ({ ...toGenerationMeta(jobId, meta, !saved), checkpointId: saved ? checkpointId : null })),
+        })
+        return saved
+      })
+    },
+
+    async clearCheckpoints(actorId: string, jobId: string): Promise<void> {
+      await assertOwnsJob(actorId, jobId)
+      await prisma.$transaction(tx => dropCheckpoints(tx, jobId))
+    },
+
     async supersedeJob(actorId: string, jobId: string): Promise<void> {
       const job = await assertOwnsJob(actorId, jobId)
       await prisma.$transaction(async tx => {
@@ -228,6 +259,14 @@ export function createPrismaStore(): Store {
       })
     },
   }
+}
+
+/** Deletes a job's checkpoints, flagging the calls behind them wasted (`checkpointId` is nulled by the FK). Throws if the job is done. */
+async function dropCheckpoints(tx: Prisma.TransactionClient, jobId: string): Promise<void> {
+  const open = await tx.job.updateMany({ where: { id: jobId, status: { notIn: [ "executed", "superseded" ] } }, data: { updatedAt: new Date() } })
+  if (open.count !== 1) throw new Error(`Job ${jobId} is done; its checkpoints are frozen`)
+  await tx.generationMeta.updateMany({ where: { checkpoint: { jobId } }, data: { wasted: true } })
+  await tx.jobCheckpoint.deleteMany({ where: { jobId } })
 }
 
 async function assertOwnsPrep(actorId: string, prepId: string): Promise<void> {
@@ -289,7 +328,7 @@ export async function retryTerminalJobs(actorId: string, prepId: string): Promis
   })
 }
 
-/** Explicit user retry of one `failed` job, resumable or terminal: hands it back to resume with a fresh attempt budget. Throws if the job isn't `failed`. */
+/** Explicit user retry of one `failed` job, resumable or terminal: hands it back to resume with a fresh attempt budget; its checkpoints are kept and reused. Throws if the job isn't `failed`. */
 export async function retryJob(actorId: string, jobId: string): Promise<void> {
   const job = await assertOwnsJob(actorId, jobId)
   await prisma.$transaction(async tx => {
@@ -298,6 +337,20 @@ export async function retryJob(actorId: string, jobId: string): Promise<void> {
       data: { status: "interrupted", attempts: 0, failureReason: null },
     })
     if (result.count !== 1) throw new Error(`Job ${jobId} is not failed`)
+    await syncPrepStatus(tx, job.prepId)
+  })
+}
+
+/** Force-retry of one `failed` job: like `retryJob`, but drops its checkpoints first (their calls become wasted), so every step reruns. */
+export async function forceRetryJob(actorId: string, jobId: string): Promise<void> {
+  const job = await assertOwnsJob(actorId, jobId)
+  await prisma.$transaction(async tx => {
+    const result = await tx.job.updateMany({
+      where: { id: jobId, status: "failed" },
+      data: { status: "interrupted", attempts: 0, failureReason: null },
+    })
+    if (result.count !== 1) throw new Error(`Job ${jobId} is not failed`)
+    await dropCheckpoints(tx, jobId)
     await syncPrepStatus(tx, job.prepId)
   })
 }

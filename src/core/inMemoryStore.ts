@@ -1,9 +1,25 @@
 import { MAX_JOB_ATTEMPTS, type ExecutionConfig, type Job, type JobOutcome, type JobStatus, type QuestionSpec } from "./job"
 import type { Store } from "./ports"
+import type { AgentMeta } from "./sampler"
 
 export function supersede(job: Job): Job {
   if (job.status !== "failed") throw new Error(`Job ${job.id} is ${job.status}, not failed`)
   return { id: job.id, type: job.type, status: "superseded", inputIds: job.inputIds, config: job.config, question: job.question, output: null, failureReason: job.failureReason }
+}
+
+/** A step's persisted result. */
+export interface StoredCheckpoint {
+  output: unknown
+  metas: AgentMeta[]
+}
+
+/** Checkpoints can be written or dropped until the job is done. */
+export function assertCheckpointable(job: Job): void {
+  if (job.status === "executed" || job.status === "superseded") throw new Error(`Job ${job.id} is ${job.status}; its checkpoints are frozen`)
+}
+
+export function outputsOf(checkpoints: Record<string, StoredCheckpoint>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(checkpoints).map(([ key, { output } ]) => [ key, output ]))
 }
 
 /** `failedAttempts` counts the failed commits so far, this one included. */
@@ -26,6 +42,7 @@ export function countFailedAttempts(previous: number, outcome: JobOutcome<unknow
 export function createInMemoryStore(): Store {
   const jobs = new Map<string, Job>()
   const failedAttempts = new Map<string, number>()
+  const checkpoints = new Map<string, Record<string, StoredCheckpoint>>()
   let nextId = 0
 
   return {
@@ -64,6 +81,26 @@ export function createInMemoryStore(): Store {
       failedAttempts.set(jobId, attempts)
       jobs.set(jobId, applyOutcome(job, outcome, attempts))
       return true
+    },
+
+    async loadCheckpoints(_actorId: string, jobId: string): Promise<Record<string, unknown>> {
+      return outputsOf(checkpoints.get(jobId) ?? {})
+    },
+
+    async saveCheckpoint(_actorId: string, jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean> {
+      const job = jobs.get(jobId)
+      if (!job) throw new Error(`Unknown job "${jobId}"`)
+      const saved = checkpoints.get(jobId) ?? {}
+      if (key in saved || job.status === "executed" || job.status === "superseded") return false
+      checkpoints.set(jobId, { ...saved, [key]: { output, metas } })
+      return true
+    },
+
+    async clearCheckpoints(_actorId: string, jobId: string): Promise<void> {
+      const job = jobs.get(jobId)
+      if (!job) throw new Error(`Unknown job "${jobId}"`)
+      assertCheckpointable(job)
+      checkpoints.delete(jobId)
     },
 
     async supersedeJob(_actorId: string, jobId: string): Promise<void> {

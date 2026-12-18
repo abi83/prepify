@@ -115,3 +115,69 @@ describe("runJob", () => {
     expect(committed[0]).toEqual({ committed: true, status: "executed", output: (finalJob as { output: string }).output })
   })
 })
+
+describe("runJob steps", () => {
+  const META = { model: "m", tier: "t", temperature: 1, maxTokens: 1, promptTokens: 1, cachedTokens: 0, completionTokens: 1, totalTokens: 2, costUsd: 0.01, toolCalls: 0, executionMs: 1 }
+  const params = (jobId: string) => ({ actorId: "user-1", jobId, apiKey: "sk-test", signal: new AbortController().signal })
+
+  /** Five steps; `failAt` (1-based) throws until cleared. Counts executions per step. */
+  function fiveSteps(state: { failAt: number | null; runs: number[] }): JobDefinition<number[]> {
+    return {
+      type: "five",
+      run: async ctx => {
+        const outputs: number[] = []
+        for (let n = 1; n <= 5; n++) {
+          outputs.push(await ctx.step(`s${n}`, async () => {
+            state.runs[n - 1]++
+            if (state.failAt === n) throw new Error(`step ${n} failed`)
+            return { output: n * 10, metas: [ META ] }
+          }))
+        }
+        return { output: outputs, metas: [], wastedMetas: [] }
+      },
+    }
+  }
+
+  it("keeps steps 1-2 when step 3 throws, and a retry runs only steps 3-5", async () => {
+    const { store, llm, progress } = ports()
+    const job = await store.createJob("user-1", "five", [], CONFIG)
+    const state = { failAt: 3 as number | null, runs: [ 0, 0, 0, 0, 0 ] }
+
+    const first = await runJob(fiveSteps(state), { store, llm, progress }, params(job.id))
+    expect(first).toMatchObject({ status: "failed" })
+    expect(await store.loadCheckpoints("user-1", job.id)).toEqual({ s1: 10, s2: 20 })
+
+    state.failAt = null
+    const second = await runJob(fiveSteps(state), { store, llm, progress }, params(job.id))
+    expect(second).toMatchObject({ status: "executed", output: [ 10, 20, 30, 40, 50 ] })
+    expect(state.runs).toEqual([ 1, 1, 2, 1, 1 ])
+  })
+
+  it("force-retry (clearing checkpoints first) reruns every step", async () => {
+    const { store, llm, progress } = ports()
+    const job = await store.createJob("user-1", "five", [], CONFIG)
+    const state = { failAt: 3 as number | null, runs: [ 0, 0, 0, 0, 0 ] }
+    await runJob(fiveSteps(state), { store, llm, progress }, params(job.id))
+
+    state.failAt = null
+    await store.clearCheckpoints("user-1", job.id)
+    await runJob(fiveSteps(state), { store, llm, progress }, params(job.id))
+
+    expect(state.runs).toEqual([ 2, 2, 2, 1, 1 ])
+  })
+
+  it("rejects a step key used twice in one run", async () => {
+    const { store, llm, progress } = ports()
+    const job = await store.createJob("user-1", "dup", [], CONFIG)
+    const definition: JobDefinition<number> = {
+      type: "dup",
+      run: async ctx => {
+        await ctx.step("a", async () => ({ output: 1, metas: [] }))
+        await ctx.step("a", async () => ({ output: 1, metas: [] }))
+        return { output: 1, metas: [], wastedMetas: [] }
+      },
+    }
+
+    expect(await runJob(definition, { store, llm, progress }, params(job.id))).toMatchObject({ status: "failed", failureReason: expect.stringContaining("twice") })
+  })
+})

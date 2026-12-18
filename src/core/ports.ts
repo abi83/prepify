@@ -7,7 +7,7 @@ import type { PrepState } from "@/types/prepState"
 
 import type { Job, JobOutcome, JobStatus, QuestionSpec } from "./job"
 import type { Logger } from "./logger"
-import type { Sampler } from "./sampler"
+import type { AgentMeta, Sampler } from "./sampler"
 
 /**
  * Job persistence, actor-scoped — every method takes the acting user's id and is responsible
@@ -40,6 +40,19 @@ export interface Store {
     fromStatus: JobStatus,
     outcome: JobOutcome<TOutput>,
   ): Promise<boolean>
+
+  /** A job's completed steps by key: the JSON outputs a rerun reuses instead of recomputing. */
+  loadCheckpoints(actorId: string, jobId: string): Promise<Record<string, unknown>>
+
+  /**
+   * Persists a completed step's `output` and its `metas` (billed, not wasted). Conditional: returns
+   * `false` — and records `metas` as wasted — if the key already has a checkpoint (a concurrent
+   * runner won) or the job is already `executed`/`superseded`.
+   */
+  saveCheckpoint(actorId: string, jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean>
+
+  /** Force-retry: drops all of a job's checkpoints; their metas become wasted. Throws on an `executed` or `superseded` job. */
+  clearCheckpoints(actorId: string, jobId: string): Promise<void>
 
   /** Moves a `failed` job to `superseded`: the run replaced it with a new task, so it no longer counts toward the prep. Throws if the job isn't `failed`. */
   supersedeJob(actorId: string, jobId: string): Promise<void>
