@@ -1,11 +1,9 @@
 import type { JobStatus } from "@/core/job"
-import { CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE, OCR_JOB_TYPE, PREP_META_JOB_TYPE } from "@/types/jobTypes"
+import { PAGE_JOB_TYPE } from "@/types/jobTypes"
 import type { PrepStatus } from "@/types/prep"
 
 /** Jobs whose terminal failure leaves the prep unusable; a failed question or asset job doesn't. */
-const PIPELINE_BLOCKING_TYPES: ReadonlySet<string> = new Set([
-  OCR_JOB_TYPE, PREP_META_JOB_TYPE, CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE,
-])
+const PIPELINE_BLOCKING_TYPES: ReadonlySet<string> = new Set([ PAGE_JOB_TYPE ])
 
 export interface StatusJob {
   type: string

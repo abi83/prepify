@@ -26,7 +26,7 @@ beforeEach(async () => {
 async function makeJob() {
   const prep = await prepRepository.createPrep(USER, { title: "Prep", language: "en" })
   const image = await prepImageRepository.createImage(USER, prep.id, `prep-pages/${prep.id}/key`)
-  return store.createJob(USER, "ocr", [ image.id ], CONFIG)
+  return { ...await store.createJob(USER, "page", [ image.id ], CONFIG), imageId: image.id }
 }
 
 const metas = (jobId: string) => prisma.generationMeta.findMany({ where: { jobId } })
@@ -81,7 +81,7 @@ describe("checkpoints", () => {
     const job = await makeJob()
     await expect(store.saveCheckpoint("other", job.id, "a", 1, [])).rejects.toThrow()
 
-    await store.commitJob(USER, job.id, "created", { status: "executed", output: { title: "T", text: "x", visual_elements: [], language: "en" }, metas: [], wastedMetas: [] })
+    await store.commitJob(USER, job.id, "created", { status: "executed", output: { pages: [ { imageId: job.imageId, ocr: { title: "T", text: "x", confidence: 0.9, visual_elements: [], language: "en" } } ], concepts: [], meta: { title: "T", description: "D", grade: null, discipline: null } }, metas: [], wastedMetas: [] })
 
     expect(await store.saveCheckpoint(USER, job.id, "a", 1, [ META ])).toBe(false)
     await expect(store.clearCheckpoints(USER, job.id)).rejects.toThrow()

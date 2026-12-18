@@ -54,6 +54,8 @@ export type ObservedUsage = Partial<Record<CostStep, { promptTokens: number; cac
 
 export interface EstimableJob {
   type: string
+  /** A `page` job costs per image. */
+  inputCount: number
   config: { model: string; tier: string; maxRetries: number }
 }
 

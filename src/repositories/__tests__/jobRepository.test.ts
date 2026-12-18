@@ -20,8 +20,14 @@ const CONFIG: ExecutionConfig = { model: "gpt-5-nano", tier: "flex", timeoutMs: 
 const META = { step: "ocr" as const, model: "gpt-5-nano", tier: "flex", temperature: 1, maxTokens: 32_000, promptTokens: 10, cachedTokens: 0, completionTokens: 5, totalTokens: 15, costUsd: 0.001, toolCalls: 0, executionMs: 123 }
 const FAILED: JobOutcome<unknown> = { status: "failed", failureReason: "boom", wastedMetas: [] }
 
-function executedOcr(text: string): Extract<JobOutcome<unknown>, { status: "executed" }> {
-  return { status: "executed", output: { title: "T", text, visual_elements: [], language: "en" }, metas: [ META ], wastedMetas: [] }
+const PAGE_META = { title: "T", description: "D", grade: null, discipline: null }
+
+function pageOutput(imageId: string, text: string, overrides: Record<string, unknown> = {}) {
+  return { pages: [ { imageId, ocr: { title: "T", text, confidence: 0.9, visual_elements: [], language: "en" } } ], concepts: [], meta: PAGE_META, ...overrides }
+}
+
+function executedPage(imageId: string, text: string): Extract<JobOutcome<unknown>, { status: "executed" }> {
+  return { status: "executed", output: pageOutput(imageId, text), metas: [ META ], wastedMetas: [] }
 }
 
 const store = createPrismaStore()
@@ -47,7 +53,7 @@ async function makeConcept(userId: string) {
   const prep = await prepRepository.createPrep(userId, { title: "Prep", language: "en" })
   const conceptsJob = await prisma.job.create({
     data: {
-      prepId: prep.id, type: "concepts", status: "executed",
+      prepId: prep.id, type: "page", status: "executed",
       model: "gpt-5-nano", tier: "flex", timeoutMs: 1000, maxRetries: 0,
       createdBy: userId, output: [],
     },
@@ -61,30 +67,30 @@ async function makeConcept(userId: string) {
 describe("createJob", () => {
   it("creates a job owned by the actor, with its inputs recorded", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
-    expect(job).toMatchObject({ type: "ocr", status: "created", inputIds: [ image.id ], config: CONFIG, output: null, failureReason: null })
+    expect(job).toMatchObject({ type: "page", status: "created", inputIds: [ image.id ], config: CONFIG, output: null, failureReason: null })
   })
 
   it("rejects an actor who doesn't own the input's Prep", async () => {
     const { image } = await makeImage(OWNER)
-    await expect(store.createJob(OTHER, "ocr", [ image.id ], CONFIG)).rejects.toThrow(ForbiddenError)
+    await expect(store.createJob(OTHER, "page", [ image.id ], CONFIG)).rejects.toThrow(ForbiddenError)
   })
 
   it("rejects an input id that doesn't resolve to any known entity", async () => {
-    await expect(store.createJob(OWNER, "ocr", [ "does-not-exist" ], CONFIG)).rejects.toThrow(NotFoundError)
+    await expect(store.createJob(OWNER, "page", [ "does-not-exist" ], CONFIG)).rejects.toThrow(NotFoundError)
   })
 
   it("resolves a Concept input via its producing job's Prep", async () => {
     const { concept } = await makeConcept(OWNER)
-    const job = await store.createJob(OWNER, "prep.meta", [ concept.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ concept.id ], CONFIG)
 
-    expect(job).toMatchObject({ type: "prep.meta", status: "created", inputIds: [ concept.id ] })
+    expect(job).toMatchObject({ type: "page", status: "created", inputIds: [ concept.id ] })
   })
 
   it("rejects an actor who doesn't own a Concept input's Prep", async () => {
     const { concept } = await makeConcept(OWNER)
-    await expect(store.createJob(OTHER, "prep.meta", [ concept.id ], CONFIG)).rejects.toThrow(ForbiddenError)
+    await expect(store.createJob(OTHER, "page", [ concept.id ], CONFIG)).rejects.toThrow(ForbiddenError)
   })
 })
 
@@ -95,7 +101,7 @@ describe("getJob", () => {
 
   it("rejects a non-owner actor", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
     await expect(store.getJob(OTHER, job.id)).rejects.toThrow(ForbiddenError)
   })
 })
@@ -137,8 +143,8 @@ describe("commitJob", () => {
 
     it("strips extra prep-meta fields such as visibility and userId", async () => {
       const { prep, image } = await makeImage(OWNER)
-      const job = await store.createJob(OWNER, "prep.meta", [ image.id ], CONFIG)
-      const output = { title: "T", description: "D", grade: null, discipline: null, visibility: "public", userId: OTHER }
+      const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
+      const output = pageOutput(image.id, "hi", { meta: { ...PAGE_META, visibility: "public", userId: OTHER } })
 
       await store.commitJob(OWNER, job.id, "created", executed(output))
 
@@ -147,9 +153,9 @@ describe("commitJob", () => {
 
     it("rejects prep-meta output that is out of range", async () => {
       const { image } = await makeImage(OWNER)
-      const job = await store.createJob(OWNER, "prep.meta", [ image.id ], CONFIG)
+      const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
-      await expect(store.commitJob(OWNER, job.id, "created", executed({ title: "T", description: "D", grade: 1.5, discipline: "Nope" }))).rejects.toThrow()
+      await expect(store.commitJob(OWNER, job.id, "created", executed(pageOutput(image.id, "hi", { meta: { ...PAGE_META, grade: 1.5, discipline: "Nope" } })))).rejects.toThrow()
       expect((await store.getJob(OWNER, job.id))?.status).toBe("created")
     })
 
@@ -161,18 +167,18 @@ describe("commitJob", () => {
       expect(await prisma.question.count()).toBe(0)
     })
 
-    it("rejects OCR output without a supported language", async () => {
+    it("rejects page output without a supported language", async () => {
       const { image } = await makeImage(OWNER)
-      const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+      const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
-      await expect(store.commitJob(OWNER, job.id, "created", executed({ title: "T", text: "x", visual_elements: [], language: "xx" }))).rejects.toThrow()
+      await expect(store.commitJob(OWNER, job.id, "created", executed({ pages: [ { imageId: image.id, ocr: { title: "T", text: "x", confidence: 0.9, visual_elements: [], language: "xx" } } ], concepts: [], meta: PAGE_META }))).rejects.toThrow()
     })
 
-    it("rejects concepts output with malformed concepts", async () => {
-      const { concept } = await makeConcept(OWNER)
-      const job = await store.createJob(OWNER, "concepts", [ concept.id ], CONFIG)
+    it("rejects page output with malformed concepts", async () => {
+      const { image } = await makeImage(OWNER)
+      const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
-      await expect(store.commitJob(OWNER, job.id, "created", executed([ { name: "x", id: "forced" } ]))).rejects.toThrow()
+      await expect(store.commitJob(OWNER, job.id, "created", executed(pageOutput(image.id, "hi", { concepts: [ { name: "x", id: "forced" } ] })))).rejects.toThrow()
     })
   })
 
@@ -217,35 +223,56 @@ describe("commitJob", () => {
 
   it("retries a failed job: commits failed, then executed", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
     const failed = await store.commitJob(OWNER, job.id, "created", FAILED)
     expect(failed).toBe(true)
     expect(await store.getJob(OWNER, job.id)).toMatchObject({ status: "failed", failureReason: "boom", output: null })
 
-    const executed = await store.commitJob(OWNER, job.id, "failed", executedOcr("hi"))
+    const executed = await store.commitJob(OWNER, job.id, "failed", executedPage(image.id, "hi"))
     expect(executed).toBe(true)
-    expect(await store.getJob(OWNER, job.id)).toMatchObject({ status: "executed", output: { text: "hi" }, failureReason: null })
+    expect(await store.getJob(OWNER, job.id)).toMatchObject({ status: "executed", output: { pages: [ { ocr: { text: "hi" } } ] }, failureReason: null })
   })
 
-  it("marks the image done on an executed ocr job and failed (with error) on a failed one", async () => {
+  it("marks the image done on an executed page job and failed (with error) when its failure names it rejected", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
-    await store.commitJob(OWNER, job.id, "created", FAILED)
-    expect(await prisma.prepImage.findUniqueOrThrow({ where: { id: image.id } })).toMatchObject({ status: "failed", error: "boom" })
+    await store.commitJob(OWNER, job.id, "created", { ...FAILED, failureReason: `Page 1 [${image.id}]: ocr_text_too_short:5` })
+    expect(await prisma.prepImage.findUniqueOrThrow({ where: { id: image.id } })).toMatchObject({ status: "failed", error: "ocr_text_too_short:5" })
 
-    await store.commitJob(OWNER, job.id, "failed", executedOcr("hi"))
+    await store.commitJob(OWNER, job.id, "failed", executedPage(image.id, "hi"))
     expect(await prisma.prepImage.findUniqueOrThrow({ where: { id: image.id } })).toMatchObject({ status: "done", error: null })
+  })
+
+  it("leaves images untouched when a page job fails without rejecting any", async () => {
+    const { image } = await makeImage(OWNER)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
+
+    await store.commitJob(OWNER, job.id, "created", { ...FAILED, failureReason: "Page 1: token limit" })
+
+    expect(await prisma.prepImage.findUniqueOrThrow({ where: { id: image.id } })).toMatchObject({ status: "pending", error: null })
+  })
+
+  it("writes pages, new concepts and the prep meta on an executed page job", async () => {
+    const { prep, image } = await makeImage(OWNER)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
+    const concept = { name: "Mitosis", description: "Cell division process in eukaryotes that yields two identical cells", importance: 0.9, misconceptions: [], language: "en" }
+
+    await store.commitJob(OWNER, job.id, "created", { status: "executed", output: pageOutput(image.id, "hi", { concepts: [ concept ] }), metas: [ META ], wastedMetas: [] })
+
+    expect(await prisma.prepImage.findUniqueOrThrow({ where: { id: image.id } })).toMatchObject({ status: "done", language: "en", producedByJobId: job.id })
+    expect(await prisma.concept.findMany({ where: { producedByJobId: job.id } })).toMatchObject([ { name: "Mitosis" } ])
+    expect(await prisma.prep.findUniqueOrThrow({ where: { id: prep.id } })).toMatchObject({ title: "T", description: "D", language: "en" })
   })
 
   it("commits only the winner of a concurrent race on the same job", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
     const [ first, second ] = await Promise.all([
-      store.commitJob(OWNER, job.id, "created", executedOcr("A")),
-      store.commitJob(OWNER, job.id, "created", executedOcr("B")),
+      store.commitJob(OWNER, job.id, "created", executedPage(image.id, "A")),
+      store.commitJob(OWNER, job.id, "created", executedPage(image.id, "B")),
     ])
 
     expect([ first, second ].filter(Boolean)).toHaveLength(1)
@@ -255,10 +282,10 @@ describe("commitJob", () => {
 
   it("writes no domain rows when it loses the commit race", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
-    await store.commitJob(OWNER, job.id, "created", executedOcr("winner"))
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
+    await store.commitJob(OWNER, job.id, "created", executedPage(image.id, "winner"))
 
-    const lost = await store.commitJob(OWNER, job.id, "created", { ...executedOcr("loser"), wastedMetas: [ META ] })
+    const lost = await store.commitJob(OWNER, job.id, "created", { ...executedPage(image.id, "loser"), wastedMetas: [ META ] })
     expect(lost).toBe(false)
 
     const reloaded = await prisma.prepImage.findUniqueOrThrow({ where: { id: image.id } })
@@ -268,12 +295,12 @@ describe("commitJob", () => {
 
   it("leaves no partial domain rows when the commit fails", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
     // The OCR row is written, then the invalid meta fails the transaction.
     const invalidMeta = { ...META, promptTokens: "x" as unknown as number }
     await expect(
-      store.commitJob(OWNER, job.id, "created", { ...executedOcr("doomed"), metas: [ invalidMeta ] })
+      store.commitJob(OWNER, job.id, "created", { ...executedPage(image.id, "doomed"), metas: [ invalidMeta ] })
     ).rejects.toThrow()
 
     expect(await store.getJob(OWNER, job.id)).toMatchObject({ status: "created" })
@@ -284,7 +311,7 @@ describe("commitJob", () => {
 
   it("persists a failed outcome's wasted metas", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
 
     await store.commitJob(OWNER, job.id, "created", { ...FAILED, wastedMetas: [ META ] })
 
@@ -295,11 +322,11 @@ describe("commitJob", () => {
 
   it("lists a prep's created and failed jobs, not executed ones", async () => {
     const { prep, image } = await makeImage(OWNER)
-    const created = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
-    const failed = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const created = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
+    const failed = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
     await store.commitJob(OWNER, failed.id, "created", FAILED)
-    const executed = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
-    await store.commitJob(OWNER, executed.id, "created", executedOcr("hi"))
+    const executed = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
+    await store.commitJob(OWNER, executed.id, "created", executedPage(image.id, "hi"))
 
     const jobs = await listUnfinishedJobs(OWNER, prep.id)
     expect(jobs.map(j => j.id).sort()).toEqual([ created.id, failed.id ].sort())
@@ -312,9 +339,9 @@ describe("commitJob", () => {
 
   it("rejects a non-owner actor", async () => {
     const { image } = await makeImage(OWNER)
-    const job = await store.createJob(OWNER, "ocr", [ image.id ], CONFIG)
+    const job = await store.createJob(OWNER, "page", [ image.id ], CONFIG)
     await expect(
-      store.commitJob(OTHER, job.id, "created", executedOcr("hi"))
+      store.commitJob(OTHER, job.id, "created", executedPage(image.id, "hi"))
     ).rejects.toThrow(ForbiddenError)
   })
 })

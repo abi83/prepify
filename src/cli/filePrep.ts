@@ -4,11 +4,10 @@ import path from "path"
 import { createFileStore } from "@/core/fileStore"
 import type { Job } from "@/core/job"
 import { activeAssetHint } from "@/core/lib/assetHint"
-import { indexMerges, indexPageConcepts } from "@/core/lib/jobs/pageConcepts"
 import { countConceptUsage } from "@/core/lib/planner"
 import type { ListUnfinishedJobs, PrepData, PrepImageRef, Store } from "@/core/ports"
-import { ASSET_JOB_TYPE, CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE, OCR_JOB_TYPE, PREP_META_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
-import type { SupportedLanguage } from "@/types/language"
+import type { PageJobOutput } from "@/types/jobOutputs"
+import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { StoredConcept } from "@/types/pipeline"
 import type { PrepState } from "@/types/prepState"
 import type { GeneratedQuestion } from "@/types/questions"
@@ -28,7 +27,7 @@ const isUnfinished = (job: Job) => job.status !== "executed" && job.status !== "
 
 /**
  * A prep on disk: images under `<dir>/images`, jobs (via `createFileStore`) under `<dir>/jobs`.
- * Image ids are file names without extension; OCR results, concepts and counts are derived from
+ * Image ids are file names without extension; pages, concepts and counts are derived from
  * the executed jobs, so a rerun resumes where the last one stopped.
  */
 export function createFilePrep(dir: string): FilePrep {
@@ -50,17 +49,17 @@ export function createFilePrep(dir: string): FilePrep {
   }
 
   async function concepts(): Promise<(StoredConcept & { id: string })[]> {
-    const outputs = await executed<StoredConcept[]>(CONCEPTS_JOB_TYPE)
-    return outputs.flatMap(({ job, output }) => output.map((concept, i) => ({ ...concept, id: `${job.id}-concept-${i + 1}` })))
+    const outputs = await executed<PageJobOutput>(PAGE_JOB_TYPE)
+    return outputs.flatMap(({ job, output }) => output.concepts.map((concept, i) => ({ ...concept, id: `${job.id}-concept-${i + 1}` })))
   }
 
   async function listImages(): Promise<PrepImageRef[]> {
     const names = (await readdir(imagesDir)).filter(name => path.extname(name).toLowerCase() in MIME_TYPES).sort()
-    const ocr = await executed<{ language: SupportedLanguage }>(OCR_JOB_TYPE)
+    const pages = (await executed<PageJobOutput>(PAGE_JOB_TYPE)).flatMap(({ output }) => output.pages)
     return names.map(name => {
       const id = path.parse(name).name
-      const done = ocr.find(({ job }) => job.inputIds[0] === id)
-      return { id, gcsKey: name, ocrResult: done?.output ?? null, language: done?.output.language ?? null }
+      const ocr = pages.find(page => page.imageId === id)?.ocr
+      return { id, gcsKey: name, ocrResult: ocr ?? null, language: ocr?.language ?? null }
     })
   }
 
@@ -75,21 +74,16 @@ export function createFilePrep(dir: string): FilePrep {
       return { id: questionId, content: question.output.content }
     },
     async loadState(): Promise<PrepState> {
-      const [ images, allConcepts, extractions, meta, allQuestions, jobs ] = await Promise.all([
+      const [ images, allConcepts, allQuestions, jobs ] = await Promise.all([
         listImages(),
         concepts(),
-        executed<unknown>(CONCEPTS_EXTRACT_JOB_TYPE),
-        executed<unknown>(PREP_META_JOB_TYPE),
         questions(),
         readJobs(),
       ])
       const assetJobQuestionIds = new Set(jobs.filter(job => job.type === ASSET_JOB_TYPE).flatMap(job => job.inputIds))
-      const pageConcepts = indexPageConcepts(extractions.map(({ job, output }) => ({ inputIds: job.inputIds, output })))
-      const merges = indexMerges(jobs.filter(job => job.type === CONCEPTS_JOB_TYPE))
       return {
-        images: images.map(image => ({ id: image.id, ocrDone: image.ocrResult !== null, concepts: pageConcepts.get(image.id) ?? { status: "pending" as const }, merge: merges.get(image.id) ?? "none" as const })),
+        images: images.map(image => ({ id: image.id, processed: image.ocrResult !== null })),
         concepts: allConcepts,
-        prepMetaDone: meta.length > 0,
         questionCount: allQuestions.length,
         questionJobCount: jobs.filter(job => job.type === QUESTION_JOB_TYPE).length,
         unfinishedJobCount: jobs.filter(isUnfinished).length,

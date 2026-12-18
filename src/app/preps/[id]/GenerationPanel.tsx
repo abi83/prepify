@@ -109,7 +109,7 @@ export default function GenerationPanel({
         sampler: clientSampler,
         onProgress: event => {
           setProgress(event)
-          // The `prep.meta` job has committed by the time questions start.
+          // The `page` job, which names the prep, has committed by the time questions start.
           if (event.stage === "questions" && !titleNotified) {
             titleNotified = true
             void getMyPrep(prepId)

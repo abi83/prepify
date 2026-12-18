@@ -1,16 +1,10 @@
-import type { PageConcepts, StoredConcept } from "./pipeline"
-
-/** A page's concept extraction: not run yet, or its outcome. */
-export type PageConceptsState = PageConcepts | { status: "pending" }
-
-/** A page's merge into the prep's stored concepts: no `concepts` job yet, one that hasn't executed, or an executed one. */
-export type PageMergeState = "none" | "planned" | "merged"
+import type { StoredConcept } from "./pipeline"
 
 /** What a prep already has — completed outputs only, not jobs that exist but haven't run. */
 export interface PrepState {
-  images: { id: string; ocrDone: boolean; concepts: PageConceptsState; merge: PageMergeState }[]
+  /** `processed`: a `page` job has produced the image's page. */
+  images: { id: string; processed: boolean }[]
   concepts: (StoredConcept & { id: string })[]
-  prepMetaDone: boolean
   questionCount: number
   /** `question` jobs in any status — once any exist, they are the question plan. */
   questionJobCount: number

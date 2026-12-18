@@ -51,8 +51,8 @@ async function browserPorts({ apiKey, model, logger, sampler }: Pick<GenerationP
   }
 }
 
-export async function runOcr(options: GenerationParams): Promise<void> {
-  return generation.runOcr(await browserPorts(options), runnerOptions(options))
+export async function runPages(options: GenerationParams): Promise<void> {
+  return generation.runPages(await browserPorts(options), runnerOptions(options))
 }
 
 export async function runGeneration(options: GenerationParams): Promise<void> {

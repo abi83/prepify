@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const h = vi.hoisted(() => ({
-  runOcr: vi.fn(),
+  runPages: vi.fn(),
   requestServerRun: vi.fn(),
   awaitRunStart: vi.fn(),
   updatePrep: vi.fn(),
@@ -29,7 +29,7 @@ vi.mock("@/actions/questions", () => ({ listMyQuestions: vi.fn() }))
 vi.mock("@/actions/uploads", () => ({ getReadSignedUrl: vi.fn().mockResolvedValue("https://gcs/signed"), getUploadSignedUrl: vi.fn() }))
 vi.mock("@/actions/attempts", () => ({ insertAttempt: vi.fn() }))
 vi.mock("@/lib/sampler/clientSampler", () => ({ clientSampler: {} }))
-vi.mock("@/lib/jobs/client/clientExecution", () => ({ runGeneration: vi.fn(), runOcr: h.runOcr }))
+vi.mock("@/lib/jobs/client/clientExecution", () => ({ runGeneration: vi.fn(), runPages: h.runPages }))
 vi.mock("@/lib/jobs/client/serverRunClient", () => ({ requestServerRun: h.requestServerRun, awaitRunStart: h.awaitRunStart }))
 vi.mock("@/lib/prepImageUpload", async importActual => ({ ...await importActual<typeof import("@/lib/prepImageUpload")>(), uploadPrepImage: h.uploadPrepImage }))
 vi.mock("@/lib/apiKey", () => ({ getApiKey: h.getApiKey }))
@@ -54,7 +54,7 @@ function concept(overrides: Partial<StatedConcept> = {}): StatedConcept {
     generation: gen("j1", [
       { promptTokens: 1000, cachedTokens: 200, completionTokens: 300, costUsd: 0.002, executionMs: 1500, wasted: false, generatedAt: CREATED_AT },
       { promptTokens: 400, cachedTokens: 0, completionTokens: 100, costUsd: 0.0005, executionMs: 500, wasted: true, generatedAt: CREATED_AT },
-    ], { type: "concepts", subject: "Mitosis" }),
+    ], { type: "page", subject: "Mitosis" }),
     ...overrides,
   }
 }
@@ -78,11 +78,11 @@ const question = (id: string, producedByJobId: string): Question =>
     },
   })
 
-interface RenderOverrides { images?: PrepImage[]; questions?: Question[]; attempts?: Attempt[]; progress?: PrepProgress | null; generations?: Record<string, JobGeneration>; rejectedGenerations?: Record<string, JobGeneration>; tokensUsed?: number; costUsd?: number }
+interface RenderOverrides { images?: PrepImage[]; questions?: Question[]; attempts?: Attempt[]; progress?: PrepProgress | null; generations?: Record<string, JobGeneration>; tokensUsed?: number; costUsd?: number }
 
-function renderPage(concepts: StatedConcept[], { images = [], questions = [], attempts = [], progress = null, generations = {}, rejectedGenerations = {}, tokensUsed = 0, costUsd = 0 }: RenderOverrides = {}) {
+function renderPage(concepts: StatedConcept[], { images = [], questions = [], attempts = [], progress = null, generations = {}, tokensUsed = 0, costUsd = 0 }: RenderOverrides = {}) {
   return render(
-    <PrepPage userId="u1" prep={prep} questions={questions} attempts={attempts} assets={[]} progress={progress} tokensUsed={tokensUsed} costUsd={costUsd} concepts={concepts} images={images} generations={generations} rejectedGenerations={rejectedGenerations} />,
+    <PrepPage userId="u1" prep={prep} questions={questions} attempts={attempts} assets={[]} progress={progress} tokensUsed={tokensUsed} costUsd={costUsd} concepts={concepts} images={images} generations={generations} />,
   )
 }
 
@@ -113,7 +113,7 @@ describe("PrepPage concepts", () => {
   })
 
   it("summarises concept generation over unique jobs, wasted calls included, without per-card cost", async () => {
-    const secondJob = gen("j2", [ call(10, 5, 0.5) ], { type: "concepts" })
+    const secondJob = gen("j2", [ call(10, 5, 0.5) ], { type: "page" })
     renderPage([ concept(), concept({ id: "c2", name: "Osmosis" }), concept({ id: "c3", name: "Meiosis", generation: secondJob }) ])
     await openTab(/^Concepts/)
     const section = screen.getByRole("heading", { name: "Concept generation" }).closest("section")!
@@ -126,7 +126,7 @@ describe("PrepPage concepts", () => {
       id: "i1", prepId: "p1", gcsKey: "k", status: "done", error: null, language: "de", producedByJobId: "ocr1",
       ocrResult: { title: "Zellteilung", text: "t", visual_elements: [] }, createdAt: CREATED_AT, updatedAt: CREATED_AT,
     }
-    renderPage([], { images: [ image ], generations: { ocr1: gen("ocr1", [ call(100, 20, 0.01) ], { type: "ocr", subject: "Page 1" }) } })
+    renderPage([], { images: [ image ], generations: { ocr1: gen("ocr1", [ call(100, 20, 0.01) ], { type: "page", subject: "Page 1" }) } })
     await openTab(/^Pages/)
     expect(screen.getByText("Zellteilung")).toBeInTheDocument()
     expect(screen.getByText("de")).toBeInTheDocument()
@@ -222,7 +222,7 @@ describe("PrepPage generation log", () => {
   it("lists generation jobs chronologically with type, subject, status, model, cost and date, and the prep total", async () => {
     const later = new Date("2026-03-05T12:00:00Z")
     const generations = {
-      j1: gen("j1", [ { ...call(20, 5, 0.1), generatedAt: later } ], { type: "ocr", status: "failed", subject: "Page 2", model: "gpt-5-mini" }),
+      j1: gen("j1", [ { ...call(20, 5, 0.1), generatedAt: later } ], { type: "page", status: "failed", subject: "Page 2", model: "gpt-5-mini" }),
       j2: gen("j2", [ call(10, 5, 0.5) ]),
     }
     renderPage([], { generations })
@@ -231,7 +231,7 @@ describe("PrepPage generation log", () => {
     const rows = within(log).getAllByRole("row")
     expect(rows).toHaveLength(4)
     expect(rows[1]).toHaveTextContent(`Question · single_choice · easyexecutedgpt-5-nano · $0.50010 in / 5 out${formatDate(CREATED_AT)}`)
-    expect(rows[2]).toHaveTextContent(`OCR · Page 2failedRetrygpt-5-mini · $0.10020 in / 5 out${formatDate(later)}`)
+    expect(rows[2]).toHaveTextContent(`Page job · Page 2failedRetrygpt-5-mini · $0.10020 in / 5 out${formatDate(later)}`)
     expect(rows[3]).toHaveTextContent("Total$0.60030 in / 10 out")
   })
 })
@@ -267,14 +267,6 @@ describe("PrepPage OCR verdicts", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(REASONS[2][1])
   })
 
-  it("labels a rejected page's cost wasted, and shows none without wasted calls", async () => {
-    const wasted = gen("o2", [ { ...call(100, 20, 0.01), wasted: true } ], { type: "ocr", status: "failed", subject: "Page 1" })
-    renderPage([], { images: [ rejected("i2", REASONS[0][0]), rejected("i3", REASONS[0][0]) ], rejectedGenerations: { i2: wasted } })
-    await openTab(/^Pages/)
-    expect(screen.getAllByText(/gpt-5-nano ·/)).toHaveLength(1)
-    expect(screen.getByText("Wasted: gpt-5-nano · $0.010")).toBeInTheDocument()
-  })
-
   it.each(REASONS)("explains %s in plain words", async (error, message) => {
     renderPage([], { images: [ accepted, rejected("i2", error) ] })
     await openTab(/^Pages/)
@@ -292,7 +284,7 @@ describe("PrepPage OCR verdicts", () => {
 
   it("shows the reason on the rejected thumbnail in the draft", async () => {
     const draft: Prep = { ...prep, isActive: false }
-    render(<PrepPage userId="u1" prep={draft} questions={[]} attempts={[]} assets={[]} progress={null} tokensUsed={0} costUsd={0} concepts={[]} images={[ accepted, rejected("i2", REASONS[2][0]) ]} generations={{}} rejectedGenerations={{}} />)
+    render(<PrepPage userId="u1" prep={draft} questions={[]} attempts={[]} assets={[]} progress={null} tokensUsed={0} costUsd={0} concepts={[]} images={[ accepted, rejected("i2", REASONS[2][0]) ]} generations={{}} />)
     expect(await screen.findByRole("alert")).toHaveTextContent(REASONS[2][1])
   })
 })
@@ -307,7 +299,7 @@ describe("PrepPage draft", () => {
 
   function renderDraft(images: PrepImage[] = []) {
     return render(
-      <PrepPage userId="u1" prep={draft} questions={[]} attempts={[]} assets={[]} progress={null} tokensUsed={0} costUsd={0} concepts={[]} images={images} generations={{}} rejectedGenerations={{}} />,
+      <PrepPage userId="u1" prep={draft} questions={[]} attempts={[]} assets={[]} progress={null} tokensUsed={0} costUsd={0} concepts={[]} images={images} generations={{}} />,
     )
   }
 
@@ -316,7 +308,7 @@ describe("PrepPage draft", () => {
   beforeEach(() => {
     clearUploads("p1")
     localStorage.clear()
-    h.runOcr.mockResolvedValue(undefined)
+    h.runPages.mockResolvedValue(undefined)
     h.requestServerRun.mockResolvedValue("triggered")
     h.awaitRunStart.mockResolvedValue(undefined)
     h.updatePrep.mockResolvedValue(undefined)
@@ -333,7 +325,7 @@ describe("PrepPage draft", () => {
 
   it("keeps rendering a prep with jobs as before", () => {
     const withProgress = { runState: "idle" as const, totalPages: 1, ocrPages: 1, rejectedPages: 0, hasConcepts: false, totalQuestions: 0, completedQuestions: 0, failedQuestions: 0, terminalQuestions: 0, totalFlashcards: 0, completedFlashcards: 0, failedFlashcards: 0, terminalFlashcards: 0 }
-    render(<PrepPage userId="u1" prep={draft} questions={[]} attempts={[]} assets={[]} progress={withProgress} tokensUsed={0} costUsd={0} concepts={[]} images={[]} generations={{}} rejectedGenerations={{}} />)
+    render(<PrepPage userId="u1" prep={draft} questions={[]} attempts={[]} assets={[]} progress={withProgress} tokensUsed={0} costUsd={0} concepts={[]} images={[]} generations={{}} />)
     expect(screen.getAllByRole("tab")).not.toHaveLength(0)
   })
 
@@ -341,7 +333,7 @@ describe("PrepPage draft", () => {
     const sse = vi.fn()
     vi.stubGlobal("EventSource", class { constructor(url: string) { sse(url) } addEventListener() {} close() {} })
     const base = { runState: "idle" as const, totalPages: 1, ocrPages: 1, rejectedPages: 0, hasConcepts: false, totalQuestions: 0, completedQuestions: 0, failedQuestions: 0, terminalQuestions: 0, totalFlashcards: 0, completedFlashcards: 0, failedFlashcards: 0, terminalFlashcards: 0 }
-    const props = { userId: "u1", prep: draft, questions: [], attempts: [], assets: [], tokensUsed: 0, costUsd: 0, concepts: [], images: [], generations: {}, rejectedGenerations: {} }
+    const props = { userId: "u1", prep: draft, questions: [], attempts: [], assets: [], tokensUsed: 0, costUsd: 0, concepts: [], images: [], generations: {} }
 
     const { rerender } = render(<PrepPage {...props} progress={base} />)
     expect(sse).not.toHaveBeenCalled()
@@ -401,7 +393,7 @@ describe("PrepPage draft", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }))
 
     await waitFor(() => expect(h.updatePrep).toHaveBeenCalledWith("p1", { isActive: true }))
-    expect(h.runOcr).toHaveBeenCalledOnce()
+    expect(h.runPages).toHaveBeenCalledOnce()
     expect(h.requestServerRun).not.toHaveBeenCalled()
     expect(useRouter().refresh).toHaveBeenCalled()
   })
@@ -415,7 +407,7 @@ describe("PrepPage draft", () => {
     await waitFor(() => expect(h.awaitRunStart).toHaveBeenCalledWith("p1"))
     expect(h.updatePrep).toHaveBeenCalledWith("p1", { isActive: true })
     expect(h.requestServerRun).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "sk-secret", prepId: "p1", model: "gpt-5-mini", tier: "flex" }))
-    expect(h.runOcr).not.toHaveBeenCalled()
+    expect(h.runPages).not.toHaveBeenCalled()
     expect(useRouter().refresh).toHaveBeenCalled()
   })
 
@@ -455,7 +447,7 @@ describe("PrepPage draft", () => {
     await userEvent.click(prepMe())
 
     expect(await screen.findByText(/No API key configured/)).toBeInTheDocument()
-    expect(h.runOcr).not.toHaveBeenCalled()
+    expect(h.runPages).not.toHaveBeenCalled()
   })
 
   it("shows an error when OCR finds no text", async () => {

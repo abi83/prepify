@@ -82,20 +82,17 @@ describe("runGeneration end to end", () => {
     expect(calls[0]).toBe("ocr")
     expect(calls).toEqual(expect.arrayContaining([ "ConceptExtractor", "PrepMeta", "FlashcardBuilder", "QuestionReviewer" ]))
     expect(await prepStateRepository.loadPrepState(prep.id)).toMatchObject({
-      images: [ { ocrDone: true, merge: "merged" } ],
+      images: [ { processed: true } ],
       concepts: [ { name: "Mitosis" } ],
-      prepMetaDone: true,
       questionCount: 1,
       unfinishedJobCount: 0,
     })
     expect(await prisma.job.groupBy({ by: [ "type", "status" ], _count: true, orderBy: { type: "asc" } })).toEqual([
-      { type: "concepts", status: "executed", _count: 1 },
-      { type: "concepts.extract", status: "executed", _count: 1 },
-      { type: "ocr", status: "executed", _count: 1 },
-      { type: "prep.meta", status: "executed", _count: 1 },
+      { type: "page", status: "executed", _count: 1 },
       { type: "question", status: "executed", _count: 1 },
     ])
-    expect(events.map(event => event.stage)).toEqual(expect.arrayContaining([ "ocr", "concepts", "questions", "done" ]))
+    expect(await prisma.prep.findUniqueOrThrow({ where: { id: prep.id } })).toMatchObject({ title: "Mitosis Basics", language: "en" })
+    expect(events.map(event => event.stage)).toEqual(expect.arrayContaining([ "page", "questions", "done" ]))
     expect(events[events.length - 1]).toEqual({ stage: "done" })
   })
 })

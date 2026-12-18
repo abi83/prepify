@@ -11,18 +11,18 @@ describe("derivePrepStatus", () => {
   })
 
   it.each([ "created", "running", "interrupted" ] as const)("is processing while a job is %s", status => {
-    expect(derivePrepStatus([ job("ocr", "executed"), job("concepts", status) ], MAX)).toBe("processing")
+    expect(derivePrepStatus([ job("page", "executed"), job("question", status) ], MAX)).toBe("processing")
   })
 
   it("is processing for a failed job with attempts left", () => {
-    expect(derivePrepStatus([ job("ocr", "failed", MAX - 1) ], MAX)).toBe("processing")
+    expect(derivePrepStatus([ job("page", "failed", MAX - 1) ], MAX)).toBe("processing")
   })
 
   it("is ready when every job executed", () => {
-    expect(derivePrepStatus([ job("ocr", "executed"), job("question", "executed") ], MAX)).toBe("ready")
+    expect(derivePrepStatus([ job("page", "executed"), job("question", "executed") ], MAX)).toBe("ready")
   })
 
-  it.each([ "ocr", "prep.meta", "concepts.extract", "concepts" ])("is failed when a terminal %s job failed", type => {
+  it.each([ "page" ])("is failed when a terminal %s job failed", type => {
     expect(derivePrepStatus([ job(type, "failed", MAX), job("question", "created") ], MAX)).toBe("failed")
   })
 
@@ -32,6 +32,6 @@ describe("derivePrepStatus", () => {
   })
 
   it("ignores a terminal non-blocking failure", () => {
-    expect(derivePrepStatus([ job("ocr", "executed"), job("question", "failed", MAX) ], MAX)).toBe("ready")
+    expect(derivePrepStatus([ job("page", "executed"), job("question", "failed", MAX) ], MAX)).toBe("ready")
   })
 })

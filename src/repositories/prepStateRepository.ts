@@ -1,10 +1,9 @@
 import type { JobStatus } from "@prisma/client"
 
 import { activeAssetHint } from "@/core/lib/assetHint"
-import { indexMerges, indexPageConcepts } from "@/core/lib/jobs/pageConcepts"
 import { countConceptUsage } from "@/core/lib/planner"
 import { prisma } from "@/lib/prisma"
-import { ASSET_JOB_TYPE, CONCEPTS_EXTRACT_JOB_TYPE, CONCEPTS_JOB_TYPE, OCR_JOB_TYPE, PREP_META_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { PrepState } from "@/types/prepState"
 
 import { MAX_JOB_ATTEMPTS, RESUMABLE } from "./jobRepository"
@@ -67,16 +66,9 @@ export async function listJobGenerations(userId: string | null, prepId: string):
 
 /** The planner's view of a prep: completed outputs only. No ownership check — callers resolve the prep first. */
 export async function loadPrepState(prepId: string): Promise<GeneratedPrepState> {
-  const [ images, concepts, extractJobs, mergeJobs, latestMetaJob, questionCount, assetHintQuestions, questionJobCount, unfinishedJobCount, questionConceptInputs, assets, assetJobInputs ] = await Promise.all([
+  const [ images, concepts, questionCount, assetHintQuestions, questionJobCount, unfinishedJobCount, questionConceptInputs, assets, assetJobInputs ] = await Promise.all([
     prisma.prepImage.findMany({ where: { prepId }, select: { id: true, ocrResult: true }, orderBy: { createdAt: "asc" } }),
     loadConcepts(prepId),
-    prisma.job.findMany({
-      where: { prepId, type: CONCEPTS_EXTRACT_JOB_TYPE, status: "executed" },
-      select: { output: true, inputs: { select: { entityId: true } } },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.job.findMany({ where: { prepId, type: CONCEPTS_JOB_TYPE }, select: { status: true, inputs: { select: { entityId: true } } } }),
-    prisma.job.findFirst({ where: { prepId, type: PREP_META_JOB_TYPE, status: "executed" }, select: { inputs: { select: { entityId: true } } }, orderBy: { createdAt: "desc" } }),
     prisma.question.count({ where: { prepId } }),
     prisma.question.findMany({ where: { prepId, content: { path: [ "asset_hint", "needed" ], equals: true } }, select: { id: true, content: true } }),
     prisma.job.count({ where: { prepId, type: QUESTION_JOB_TYPE } }),
@@ -89,15 +81,9 @@ export async function loadPrepState(prepId: string): Promise<GeneratedPrepState>
   const assetHandled = new Set([ ...assets.map(asset => asset.questionId), ...assetJobInputs.map(input => input.entityId) ])
   const assetQuestionIds = assetHintQuestions.filter(question => activeAssetHint(question.content) && !assetHandled.has(question.id)).map(question => question.id)
 
-  const pageConcepts = indexPageConcepts(extractJobs.map(job => ({ inputIds: job.inputs.map(input => input.entityId), output: job.output })))
-  const merges = indexMerges(mergeJobs.map(job => ({ status: job.status, inputIds: job.inputs.map(input => input.entityId) })))
-  // Pages added after the latest meta job make its title and summary stale.
-  const metaCovered = new Set(latestMetaJob?.inputs.map(input => input.entityId))
-  const prepMetaDone = latestMetaJob !== null && images.every(image => metaCovered.has(image.id))
   return {
-    images: images.map(image => ({ id: image.id, ocrDone: image.ocrResult !== null, concepts: pageConcepts.get(image.id) ?? { status: "pending" }, merge: merges.get(image.id) ?? "none" })),
+    images: images.map(image => ({ id: image.id, processed: image.ocrResult !== null })),
     concepts,
-    prepMetaDone,
     questionCount,
     questionJobCount,
     unfinishedJobCount,
@@ -117,11 +103,13 @@ async function loadPageNumbers(prepId: string): Promise<Map<string, number>> {
   return new Map(images.map((image, i) => [ image.id, i + 1 ]))
 }
 
-function pageSubject(job: { type: string; inputs: { entityId: string }[] }, pageNumbers: Map<string, number>): string {
-  const pageId = job.inputs[0]?.entityId
-  const number = pageId === undefined ? undefined : pageNumbers.get(pageId)
-  if (number === undefined) throw new Error(`${job.type} job has no page input`)
-  return `Page ${number}`
+function pagesSubject(job: { inputs: { entityId: string }[] }, pageNumbers: Map<string, number>): string {
+  const numbers = job.inputs.map(input => {
+    const number = pageNumbers.get(input.entityId)
+    if (number === undefined) throw new Error(`page job has unknown image ${input.entityId}`)
+    return number
+  })
+  return `${numbers.length === 1 ? "Page" : "Pages"} ${numbers.sort((a, b) => a - b).join(", ")}`
 }
 
 interface SubjectJob {
@@ -134,16 +122,11 @@ interface SubjectJob {
 
 function subjectOf(job: SubjectJob, pageNumbers: Map<string, number>): string {
   switch (job.type) {
-  case OCR_JOB_TYPE:
-  case CONCEPTS_EXTRACT_JOB_TYPE:
-    return pageSubject(job, pageNumbers)
-  case CONCEPTS_JOB_TYPE:
-    return job.concepts.map(concept => concept.name).join(", ")
+  case PAGE_JOB_TYPE:
+    return pagesSubject(job, pageNumbers)
   case QUESTION_JOB_TYPE:
     if (!job.questionType || !job.difficulty) throw new Error("question job has no questionType or difficulty")
     return `${job.questionType} · ${job.difficulty}`
-  case PREP_META_JOB_TYPE:
-    return "Title and description"
   case ASSET_JOB_TYPE:
     return "Illustration"
   default:
@@ -161,18 +144,6 @@ export async function loadJobGenerations(prepId: string): Promise<Record<string,
     loadPageNumbers(prepId),
   ])
   return Object.fromEntries(jobs.map(job => [ job.id, toJobGeneration(job, subjectOf(job, pageNumbers), job.generationMetas) ]))
-}
-
-/** Wasted OCR calls of pages the prep rejected, keyed by image id. A rejected page has no `producedByJobId`, so its job is found by input; retries accumulate metas on that one job. Pages without wasted calls are absent. */
-export async function loadRejectedPageGenerations(prepId: string): Promise<Record<string, JobGeneration>> {
-  const [ jobs, pageNumbers ] = await Promise.all([
-    prisma.job.findMany({
-      where: { prepId, type: OCR_JOB_TYPE, generationMetas: { some: { wasted: true } } },
-      include: { generationMetas: { where: { wasted: true } }, inputs: { select: { entityId: true } } },
-    }),
-    loadPageNumbers(prepId),
-  ])
-  return Object.fromEntries(jobs.map(job => [ job.inputs[0].entityId, toJobGeneration(job, pageSubject(job, pageNumbers), job.generationMetas) ]))
 }
 
 export type RunState ="idle" | "running" | "interrupted"
@@ -193,7 +164,7 @@ export interface PrepProgress {
   terminalFlashcards: number
 }
 
-/** What generation has done so far, for the UI. Null until the first job past OCR exists or a run is live — uploading alone isn't "generation started". Read-only: stale `running` jobs are swept separately (`interruptStaleJobs`). No ownership check — callers resolve the prep first. */
+/** What generation has done so far, for the UI. Null until the first job exists or a run is live — uploading alone isn't "generation started". Read-only: stale `running` jobs are swept separately (`interruptStaleJobs`). No ownership check — callers resolve the prep first. */
 export async function getPrepProgress(prepId: string): Promise<PrepProgress | null> {
   const [ images, conceptCount, jobGroups ] = await Promise.all([
     prisma.prepImage.findMany({ where: { prepId }, select: { ocrResult: true, status: true } }),
@@ -209,7 +180,7 @@ export async function getPrepProgress(prepId: string): Promise<PrepProgress | nu
 
   const runningJobs = countJobs(group => group.status === "running")
   const interruptedJobs = countJobs(group => group.status === "interrupted")
-  const otherJobs = countJobs(group => group.type !== OCR_JOB_TYPE && group.type !== QUESTION_JOB_TYPE)
+  const otherJobs = countJobs(group => group.type !== QUESTION_JOB_TYPE)
   const totalQuestions = questionJobs(false)
   const totalFlashcards = questionJobs(true)
   const runState: RunState = runningJobs > 0 ? "running" : interruptedJobs > 0 ? "interrupted" : "idle"

@@ -5,7 +5,6 @@ import type { ExecutionConfig, Job } from "@/core/job"
 import type { PlanTarget } from "@/core/lib/planner"
 import type { Llm, ProgressSink } from "@/core/ports"
 import { executePrep, type ExecutionDeps, type ExecutionParams } from "@/lib/jobs/execution"
-import type { PageConcepts } from "@/types/pipeline"
 import type { PrepState } from "@/types/prepState"
 
 const CONFIG: ExecutionConfig = { model: "gpt-5-nano", tier: "flex", timeoutMs: 1000, maxRetries: 0 }
@@ -15,11 +14,9 @@ const NOOP_PROGRESS: ProgressSink = { report: () => {} }
 
 const concept = { id: "c1", name: "Mitosis", description: "Cell division process in eukaryotes", importance: 0.9, misconceptions: [], language: "en" as const }
 
-const FOUND: PageConcepts = { status: "found", concepts: [ concept ] }
-
 /** Simulates each job type's persisted effect on the state the planner sees. */
-function fakeDeps(failType?: string, extraction: PageConcepts = FOUND, pageIds = [ "i1" ], failJob: (job: Job) => boolean = () => false) {
-  const state: PrepState = { images: pageIds.map(id => ({ id, ocrDone: false, concepts: { status: "pending" as const }, merge: "none" as const })), concepts: [], prepMetaDone: false, questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
+function fakeDeps(failType?: string, pageIds = [ "i1" ], failJob: (job: Job) => boolean = () => false) {
+  const state: PrepState = { images: pageIds.map(id => ({ id, processed: false })), concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {}, assetQuestionIds: [] }
   const ran: string[] = []
   const seen: Job[] = []
   let inFlight = 0
@@ -43,16 +40,10 @@ function fakeDeps(failType?: string, extraction: PageConcepts = FOUND, pageIds =
         if (job.type === "asset") state.assetQuestionIds = []
         if (job.type === failType || failJob(job)) throw new Error("boom")
         ran.push(job.type)
-        const update = (patch: Partial<PrepState["images"][number]>) => {
-          state.images = state.images.map(image => job.inputIds.includes(image.id) ? { ...image, ...patch } : image)
-        }
-        if (job.type === "ocr") update({ ocrDone: true })
-        if (job.type === "concepts.extract") update({ concepts: extraction })
-        if (job.type === "concepts") {
-          update({ merge: "merged" })
+        if (job.type === "page") {
+          state.images = state.images.map(image => ({ ...image, processed: true }))
           state.concepts = [ concept ]
         }
-        if (job.type === "prep.meta") state.prepMetaDone = true
         if (job.type === "question") { state.questionCount++; state.assetQuestionIds = [ "q1" ] }
         return { output: null, metas: [], wastedMetas: [] }
       },
@@ -67,18 +58,17 @@ const params = (concurrency: number): ExecutionParams => ({
 })
 
 describe("executePrep", () => {
-  it("chains OCR → concept extraction + prep.meta → concepts → question jobs until the target is met", async () => {
+  it("chains the page job → question jobs → assets until the target is met", async () => {
     const { deps, ran } = fakeDeps()
     await executePrep(deps, params(2))
-    expect(ran).toEqual([ "ocr", "concepts.extract", "prep.meta", "concepts", "question", "question", "question", "asset" ])
+    expect(ran).toEqual([ "page", "question", "question", "question", "asset" ])
   })
 
-  it("merges each page in turn, after every extraction and before any question", async () => {
-    const { deps, ran } = fakeDeps(undefined, FOUND, [ "i1", "i2", "i3" ])
+  it("covers every image with one page job", async () => {
+    const { deps, ran } = fakeDeps(undefined, [ "i1", "i2", "i3" ])
     await executePrep(deps, params(5))
-    expect(ran.filter(type => type === "concepts")).toHaveLength(3)
-    expect(ran.lastIndexOf("concepts.extract")).toBeLessThan(ran.indexOf("concepts"))
-    expect(ran.lastIndexOf("concepts")).toBeLessThan(ran.indexOf("question"))
+    expect(ran.filter(type => type === "page")).toHaveLength(1)
+    expect(ran.indexOf("page")).toBeLessThan(ran.indexOf("question"))
   })
 
   it("plans an asset job per question needing one after the question jobs", async () => {
@@ -98,16 +88,10 @@ describe("executePrep", () => {
     expect(maxInFlight()).toBe(2)
   })
 
-  it("throws when a stage fails instead of re-planning it", async () => {
-    const { deps, ran } = fakeDeps("concepts")
+  it("throws when the page job fails instead of re-planning it", async () => {
+    const { deps, ran } = fakeDeps("page")
     await expect(executePrep(deps, params(2))).rejects.toThrow(/boom/)
-    expect(ran).toEqual([ "ocr", "concepts.extract", "prep.meta" ])
-  })
-
-  it("throws once, without re-planning, when no page yields concepts", async () => {
-    const { deps, ran } = fakeDeps(undefined, { status: "empty", reason: "not_educational" })
-    await expect(executePrep(deps, params(2))).rejects.toThrow("No concepts found in any page (not_educational)")
-    expect(ran).toEqual([ "ocr", "concepts.extract", "prep.meta" ])
+    expect(ran).toEqual([])
   })
 
   describe("replacing failed question jobs", () => {
@@ -117,7 +101,7 @@ describe("executePrep", () => {
 
     it("supersedes a failed job and runs a fresh task in its place", async () => {
       let failures = 2
-      const { deps, ran, questionJobs } = fakeDeps(undefined, FOUND, [ "i1" ], job => job.type === "question" && failures-- > 0)
+      const { deps, ran, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question" && failures-- > 0)
       await executePrep(deps, params(1))
 
       const jobs = await questionJobs()
@@ -128,7 +112,7 @@ describe("executePrep", () => {
     })
 
     it("stops at twice the requested jobs, leaving the rest failed without throwing", async () => {
-      const { deps, ran, questionJobs } = fakeDeps(undefined, FOUND, [ "i1" ], job => job.type === "question")
+      const { deps, ran, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question")
       await expect(executePrep(deps, params(2))).resolves.toBeUndefined()
 
       const jobs = await questionJobs()
@@ -139,7 +123,7 @@ describe("executePrep", () => {
     })
 
     it("budgets quiz questions and flashcards separately and keeps each in its class", async () => {
-      const { deps, questionJobs } = fakeDeps(undefined, FOUND, [ "i1" ], job => job.question?.questionType === "flashcard")
+      const { deps, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.question?.questionType === "flashcard")
       await executePrep(deps, { ...params(2), target: withFlashcards })
 
       const jobs = await questionJobs()
@@ -152,7 +136,7 @@ describe("executePrep", () => {
 
     it("replaces a failed job once per requested job, even when the replacement fails too", async () => {
       let failures = 3
-      const { deps, questionJobs } = fakeDeps(undefined, FOUND, [ "i1" ], job => job.type === "question" && failures-- > 0)
+      const { deps, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question" && failures-- > 0)
       await executePrep(deps, { ...params(5), target: { ...TARGET, questionCount: 1 } })
 
       const jobs = await questionJobs()

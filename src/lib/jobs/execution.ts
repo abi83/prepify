@@ -1,8 +1,8 @@
 import type { ExecutionConfig, Job } from "@/core/job"
-import { assertConceptsFound, nextJobs, planQuestionJobs, type JobSpec, type PlanTarget, type QuestionClassCounts } from "@/core/lib/planner"
+import { nextJobs, planQuestionJobs, type JobSpec, type PlanTarget, type QuestionClassCounts } from "@/core/lib/planner"
 import type { Llm, ProgressSink, Store } from "@/core/ports"
 import { runJob, type JobDefinition } from "@/core/runJob"
-import { ASSET_JOB_TYPE, CONCEPTS_JOB_TYPE, JOB_STAGES, stageOf, type JobStage } from "@/types/jobTypes"
+import { ASSET_JOB_TYPE, JOB_STAGES, stageOf, type JobStage } from "@/types/jobTypes"
 import type { PrepState } from "@/types/prepState"
 
 export interface RunDeps {
@@ -36,7 +36,7 @@ export interface ExecutionParams extends RunParams, PlanParams {}
 export interface EngineOptions {
   /** Run these first, before planning anything (resumed or caller-chosen jobs). */
   jobs?: Job[]
-  /** Plan only jobs of these stages, in a single wave; the planner's "no concepts found" check is skipped. */
+  /** Plan only jobs of these stages, in a single wave. */
   stages?: JobStage[]
 }
 
@@ -178,8 +178,7 @@ async function runQuestionJobs(run: Run, jobs: Job[], planReplacements: PlanRepl
 
 /**
  * The one place that orders stages and applies the failure policy. Runs `jobs` stage by stage, so later stages see earlier outputs.
- * Within a stage jobs run concurrently, except concepts merges: each reads the concepts the previous one stored,
- * so they run one at a time after the rest and stop at the first failure. With `planReplacements`, failed question jobs are replaced instead of throwing.
+ * Within a stage jobs run concurrently. With `planReplacements`, failed question jobs are replaced instead of throwing.
  */
 async function runJobSet(run: Run, jobs: Job[], planReplacements: PlanReplacements | null): Promise<void> {
   run.progress.add(jobs)
@@ -187,18 +186,14 @@ async function runJobSet(run: Run, jobs: Job[], planReplacements: PlanReplacemen
     const stageJobs = jobs.filter(job => stageOf(job.type) === stage)
     if (stageJobs.length === 0) continue
     run.progress.report(stage)
-    const merges = stageJobs.filter(job => job.type === CONCEPTS_JOB_TYPE)
-    const rest = stageJobs.filter(job => !merges.includes(job))
-    if (stage === "questions" && planReplacements) await runQuestionJobs(run, rest, planReplacements)
-    else await runJobs(run, rest)
-    for (const merge of merges) await runJobs(run, [ merge ])
+    if (stage === "questions" && planReplacements) await runQuestionJobs(run, stageJobs, planReplacements)
+    else await runJobs(run, stageJobs)
   }
 }
 
 /**
  * Drives a prep to `target`: runs `options.jobs`, then plans the next stage, creates and runs its jobs, and repeats
- * (OCR → concept extraction → concepts → prep.meta → N question jobs → assets) until the planner has nothing left,
- * throwing if no page yielded concepts. A failed stage throws rather than re-planning, since the unmet stage would plan the same jobs again.
+ * (page → N question jobs → assets) until the planner has nothing left. A failed stage throws rather than re-planning, since the unmet stage would plan the same jobs again.
  * Failed question jobs are the exception: they are replaced (see `runQuestionJobs`), and what can't be replaced stays `failed` without throwing.
  */
 export async function executePrep(deps: ExecutionDeps, params: ExecutionParams, options: EngineOptions = {}): Promise<void> {
@@ -209,10 +204,7 @@ export async function executePrep(deps: ExecutionDeps, params: ExecutionParams, 
   for (;;) {
     const state = await deps.loadState(params.prepId)
     const specs = nextJobs(state, params.target).filter(spec => !stages || stages.includes(stageOf(spec.type)))
-    if (specs.length === 0) {
-      if (!stages) assertConceptsFound(state)
-      return
-    }
+    if (specs.length === 0) return
     await runJobSet(run, await createJobs(deps.store, params.actorId, params.config, specs), planReplacements)
     if (stages) return
   }

@@ -23,7 +23,7 @@ const DEFAULT_TITLE_RE = /^Prep #\d+$/
 
 export function rowsFromProgress(progress: GenerationProgress | null): ChecklistRowData[] {
   const stage = progress?.stage ?? null
-  const ocrDone = stage !== "ocr"
+  const ocrDone = stage !== "page"
   const conceptsDone = stage === "questions" || stage === "assets" || stage === "done"
   const namingDone = stage === "questions" || stage === "assets" || stage === "done"
   const questionsDone = stage === "assets" || stage === "done"
@@ -33,7 +33,7 @@ export function rowsFromProgress(progress: GenerationProgress | null): Checklist
     {
       label: "Recognise pages",
       status: ocrDone ? "done" : "running",
-      detail: progress?.stage === "ocr" ? `${progress.done}/${progress.total}` : undefined,
+      detail: progress?.stage === "page" ? `${progress.done}/${progress.total}` : undefined,
     },
     { label: "Extract educational concepts", status: conceptsDone ? "done" : ocrDone ? "running" : "pending" },
     { label: "Name the prep", status: namingDone ? "done" : ocrDone ? "running" : "pending" },

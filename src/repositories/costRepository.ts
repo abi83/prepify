@@ -40,11 +40,11 @@ function isCostStep(step: string): step is CostStep {
 
 /** Jobs to estimate, by id. Throws unless every one exists, is the actor's and is `created`. */
 export async function loadCreatedJobs(actorId: string, jobIds: string[]): Promise<EstimableJob[]> {
-  const jobs = await prisma.job.findMany({ where: { id: { in: jobIds } }, include: { prep: { select: { userId: true } } } })
+  const jobs = await prisma.job.findMany({ where: { id: { in: jobIds } }, include: { prep: { select: { userId: true } }, _count: { select: { inputs: true } } } })
   if (jobs.length !== new Set(jobIds).size) throw new NotFoundError("Some jobs were not found")
   for (const job of jobs) {
     if (job.prep.userId !== actorId) throw new ForbiddenError(`Job ${job.id} is not owned by ${actorId}`)
     if (job.status !== "created") throw new Error(`Job ${job.id} is ${job.status}, not created`)
   }
-  return jobs.map(job => ({ type: job.type, config: { model: job.model, tier: job.tier, maxRetries: job.maxRetries } }))
+  return jobs.map(job => ({ type: job.type, inputCount: job._count.inputs, config: { model: job.model, tier: job.tier, maxRetries: job.maxRetries } }))
 }

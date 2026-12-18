@@ -29,7 +29,7 @@ export type StoredConcept = Concept & { language: SupportedLanguage }
 
 export const storedConceptSchema = conceptSchema.extend({ language: z.enum(SUPPORTED_LANGUAGES) })
 
-/** What the `concepts.extract` job found on one page. */
+/** What concept extraction found on one page. */
 export const pageConceptsSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("found"), concepts: z.array(storedConceptSchema).min(1) }),
   z.object({ status: z.literal("empty"), reason: emptyConceptsReasonSchema }),

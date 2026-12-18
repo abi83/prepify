@@ -59,7 +59,7 @@ export default function PagesTab({ prep, pages, images, expectRun }: PrepTabProp
       setError(e instanceof Error ? e.message : "Failed to retry")
       return
     }
-    // The resumed OCR jobs run first; the run then extracts and merges the recovered pages' concepts.
+    // The resumed page job runs first, reusing its finished steps.
     trigger.run(resumeRunRequest(prep.id))
   }
 
@@ -83,7 +83,7 @@ export default function PagesTab({ prep, pages, images, expectRun }: PrepTabProp
       {error && <p role="alert" className="text-sm text-error">{error}</p>}
       {pages.map(entry => entry.verdict === "accepted"
         ? <PageSection key={entry.page.page} prepId={prep.id} page={entry.page} generation={entry.generation} />
-        : <RejectedPage key={entry.number} prepId={prep.id} gcsKey={entry.gcsKey} number={entry.number} reason={entry.reason} generation={entry.generation} retrying={retrying} onRetry={() => void retry([ entry.imageId ])} />,
+        : <RejectedPage key={entry.number} prepId={prep.id} gcsKey={entry.gcsKey} number={entry.number} reason={entry.reason} retrying={retrying} onRetry={() => void retry([ entry.imageId ])} />,
       )}
     </div>
   )

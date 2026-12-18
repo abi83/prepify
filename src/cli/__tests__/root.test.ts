@@ -58,7 +58,7 @@ const options = (prepDir: string, llm: Llm) => ({
 })
 
 describe("CLI root", () => {
-  it("runs OCR → concepts + meta → questions on a prep directory with a fake Llm", async () => {
+  it("runs the page job → questions on a prep directory with a fake Llm", async () => {
     const dir = await makePrepFixture()
     const calls: string[] = []
 
@@ -67,9 +67,8 @@ describe("CLI root", () => {
     expect(calls[0]).toBe("ocr")
     expect(calls).toEqual(expect.arrayContaining([ "ConceptExtractor", "PrepMeta", "FlashcardBuilder", "QuestionReviewer" ]))
     expect(await createFilePrep(dir).data.loadState("p")).toMatchObject({
-      images: [ { id: "page-1", ocrDone: true } ],
+      images: [ { id: "page-1", processed: true } ],
       concepts: [ { name: "Mitosis" } ],
-      prepMetaDone: true,
       questionCount: 1,
     })
     expect(await readFile(path.join(dir, "logs", "run.log"), "utf-8")).not.toBe("")
@@ -102,7 +101,7 @@ describe("CLI root", () => {
     await expect(runCli(options(dir, failing))).rejects.toThrow()
 
     const prep = createFilePrep(dir)
-    expect((await prep.listUnfinishedJobs("cli", "p")).map((job: Job) => job.type)).toEqual([ "ocr" ])
+    expect((await prep.listUnfinishedJobs("cli", "p")).map((job: Job) => job.type)).toEqual([ "page" ])
 
     await runCli(options(dir, fakeLlm()))
 
@@ -110,7 +109,7 @@ describe("CLI root", () => {
     expect((await prep.data.loadState("p")).questionCount).toBe(1)
   })
 
-  it("creates OCR jobs without calling the Llm, then runs them by id", async () => {
+  it("creates the page job without calling the Llm, then runs them by id", async () => {
     const dir = await makePrepFixture()
     const calls: string[] = []
     const opts = options(dir, fakeLlm(calls))
@@ -118,12 +117,12 @@ describe("CLI root", () => {
     const created = await createCliJobs(opts)
 
     expect(calls).toEqual([])
-    expect(created).toMatchObject([ { type: "ocr", status: "created", config: { model: "google/gemma-4-26b-a4b" } } ])
+    expect(created).toMatchObject([ { type: "page", status: "created", inputIds: [ "page-1" ], config: { model: "google/gemma-4-26b-a4b" } } ])
 
     await runCliJobs({ ...opts, jobIds: [ created[0].id ] })
 
-    expect(calls).toEqual([ "ocr" ])
-    expect(await createFilePrep(dir).data.loadState("p")).toMatchObject({ images: [ { id: "page-1", ocrDone: true } ], concepts: [] })
+    expect(calls).toEqual([ "ocr", "ConceptExtractor", "PrepMeta" ])
+    expect(await createFilePrep(dir).data.loadState("p")).toMatchObject({ images: [ { id: "page-1", processed: true } ], concepts: [ { name: "Mitosis" } ] })
   })
 
   it("stops with the reason, without replanning, when no page yields concepts", async () => {
@@ -142,15 +141,25 @@ describe("CLI root", () => {
     await expect(runCli(options(dir, noConcepts))).rejects.toThrow("No concepts found in any page (not_educational)")
 
     expect(calls.filter(name => name === "ConceptExtractor")).toHaveLength(1)
-    expect(calls.filter(name => name === "PrepMeta")).toHaveLength(1)
+    expect(calls).not.toContain("PrepMeta")
   })
 
-  it("fails a concepts.extract job whose input image has no OCR language", async () => {
+  it("reruns only the failed steps of a failed page job", async () => {
     const dir = await makePrepFixture()
-    const prep = createFilePrep(dir)
-    await prep.store.createJob("cli", "concepts.extract", [ "page-1" ], { model: "m", tier: "default", timeoutMs: 1000, maxRetries: 0 })
+    const calls: string[] = []
+    const base = fakeLlm(calls)
+    const extractorDown: Llm = {
+      async complete(request, signal) {
+        if (request.responseFormat.name === "ConceptExtractor") throw new NonRetryableLlmError("token limit")
+        return base.complete(request, signal)
+      },
+    }
 
-    await expect(runCliJobs({ ...options(dir, fakeLlm()), jobIds: [] })).rejects.toThrow("has no language")
+    await expect(runCli(options(dir, extractorDown))).rejects.toThrow("token limit")
+    await runCli(options(dir, fakeLlm(calls)))
+
+    expect(calls.filter(name => name === "ocr")).toHaveLength(1)
+    expect(await createFilePrep(dir).listUnfinishedJobs("cli", "p")).toEqual([])
   })
 })
 
