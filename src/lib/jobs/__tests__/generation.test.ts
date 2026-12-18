@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest"
 import { createInMemoryStore } from "@/core/inMemoryStore"
 import type { ExecutionConfig, Job } from "@/core/job"
 import type { Llm } from "@/core/ports"
-import { estimateRunCost } from "@/lib/costEstimate"
 import { DEFAULT_CONCURRENCY, DEFAULT_JOB_SETTINGS, planJobs, runGeneration, runJobs, runPages, untracked, type GenerationParams, type RunnerPorts, type RunSelection } from "@/lib/jobs/generation"
 import { testCatalog } from "@/test/modelCatalog"
 import type { PrepState } from "@/types/prepState"
@@ -192,19 +191,6 @@ describe("plan/run split", () => {
     const summary = await runJobs(ports, run({ ids: [ job.id ] }))
 
     expect(summary.results).toEqual([ { jobId: job.id, status: "failed", reason: expect.stringContaining("rejected") } ])
-  })
-
-  it("runJobs with a budget stops before the cumulative high estimate exceeds it", async () => {
-    const ports = livePorts(PLANNABLE)
-    const jobs = await planJobs(ports, { ...planParams, config: { ...CONFIG, model: "gpt-5-nano" }, target: { ...TARGET, questionCount: 5 } })
-    const usage = { promptTokens: 1_000_000, cachedTokens: 0, completionTokens: 0 }
-    const observed = { build: usage, review: usage }
-    const one = estimateRunCost(ports.catalog, [ { type: "question", inputCount: 1, config: jobs[0].config } ], observed).highUsd
-
-    const summary = await runJobs(ports, run({ budgetUsd: one * 2.5, observed }))
-
-    expect(summary.results).toHaveLength(2)
-    expect(summary.skipped).toHaveLength(3)
   })
 
   it("runJobs throws on unknown and already executed ids", async () => {

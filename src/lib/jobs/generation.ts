@@ -1,12 +1,9 @@
-import type { ObservedUsage } from "@/core/cost"
 import type { ExecutionConfig, Job } from "@/core/job"
 import { DEFAULT_TIMEOUT_MS } from "@/core/lib/config"
 import { nextJobs, type PlanTarget } from "@/core/lib/planner"
 import type { ListUnfinishedJobs, Ports } from "@/core/ports"
 import type { JobDefinition } from "@/core/runJob"
-import { estimateRunCost } from "@/lib/costEstimate"
 import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE, type JobStage } from "@/types/jobTypes"
-import type { ModelCatalog } from "@/types/modelCatalog"
 
 import { createJobs, executeJobs, executePrep, type ExecutionDeps, type JobResult, type RunDeps, type RunParams } from "./execution"
 import { createLlmConceptMerger, createPageJobDefinition } from "./pageJob"
@@ -111,12 +108,10 @@ export async function planJobs(
   return createJobs(ports.store, actorId, config, nextJobs(await ports.data.loadState(prepId), target))
 }
 
-/** Which jobs to run. `limit` and `budgetUsd` pick from the prep's unfinished jobs, oldest first. */
+/** Which jobs to run. `limit` picks the first N of the prep's unfinished jobs, oldest first. */
 export type RunSelection =
   | { ids: string[] }
   | { limit: number }
-  /** Takes jobs in order while their cumulative high estimate stays within the budget; stops at the first that doesn't fit. */
-  | { budgetUsd: number; observed: ObservedUsage }
 
 export interface RunJobsParams extends RunnerOptions {
   selection: RunSelection
@@ -124,7 +119,7 @@ export interface RunJobsParams extends RunnerOptions {
 
 export interface RunSummary {
   results: JobResult[]
-  /** Unfinished jobs the `limit`/`budgetUsd` cap left untouched (still `created`, `interrupted` or `failed`). */
+  /** Unfinished jobs the `limit` cap left untouched (still `created`, `interrupted` or `failed`). */
   skipped: string[]
 }
 
@@ -135,22 +130,10 @@ async function requireUnfinished(store: RunnerPorts["store"], actorId: string, j
   return job
 }
 
-function withinBudget(catalog: ModelCatalog, jobs: Job[], { budgetUsd, observed }: { budgetUsd: number; observed: ObservedUsage }): Job[] {
-  let spent = 0
-  const chosen: Job[] = []
-  for (const job of jobs) {
-    const { highUsd } = estimateRunCost(catalog, [ { type: job.type, inputCount: job.inputIds.length, config: job.config } ], observed)
-    if (spent + highUsd > budgetUsd) break
-    spent += highUsd
-    chosen.push(job)
-  }
-  return chosen
-}
-
 async function select(ports: RunnerPorts, { actorId, prepId, selection }: RunJobsParams): Promise<{ jobs: Job[]; skipped: Job[] }> {
   if ("ids" in selection) return { jobs: await Promise.all([ ...new Set(selection.ids) ].map(id => requireUnfinished(ports.store, actorId, id))), skipped: [] }
   const unfinished = await ports.listUnfinishedJobs(actorId, prepId)
-  const jobs = "limit" in selection ? unfinished.slice(0, selection.limit) : withinBudget(ports.catalog, unfinished, selection)
+  const jobs = unfinished.slice(0, selection.limit)
   return { jobs, skipped: unfinished.filter(job => !jobs.includes(job)) }
 }
 
