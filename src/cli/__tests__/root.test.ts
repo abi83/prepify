@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 
 import { resolveCliConfig } from "@/cli/config"
 import { createFilePrep } from "@/cli/filePrep"
-import { createCliJobs, runCli, runCliJobs } from "@/cli/root"
+import { createCliJobs, requireApiKey, runCli, runCliJobs } from "@/cli/root"
 import type { Job } from "@/core/job"
 import { NonRetryableLlmError, type Llm, type LlmRequest } from "@/core/ports"
 
@@ -151,5 +151,12 @@ describe("CLI root", () => {
     await prep.store.createJob("cli", "concepts.extract", [ "page-1" ], { model: "m", tier: "default", timeoutMs: 1000, maxRetries: 0 })
 
     await expect(runCliJobs({ ...options(dir, fakeLlm()), jobIds: [] })).rejects.toThrow("has no language")
+  })
+})
+
+describe("requireApiKey", () => {
+  it("returns the key", () => expect(requireApiKey("GEMINI_API_KEY", { GEMINI_API_KEY: "k" })).toBe("k"))
+  it.each([ undefined, "" ])("names the env var when it is %j", value => {
+    expect(() => requireApiKey("GEMINI_API_KEY", { GEMINI_API_KEY: value })).toThrow("Missing API key: set GEMINI_API_KEY")
   })
 })

@@ -53,6 +53,13 @@ const API_KEY_ENV: Record<CliProvider, string> = { azure: "AZURE_OPENAI_API_KEY"
 /** The env var holding the API key for the config's model. */
 export const apiKeyEnv = (config: CliConfig, catalog: ModelCatalog) => API_KEY_ENV[cliProvider(config, catalog)]
 
+/** The API key from `env`; throws naming the env var when it is unset or empty. */
+export function requireApiKey(envName: string, env: Record<string, string | undefined>): string {
+  const apiKey = env[envName]
+  if (!apiKey) throw new Error(`Missing API key: set ${envName}`)
+  return apiKey
+}
+
 /** Azure and Gemini models use their own APIs; everything else, including local servers via `baseUrl`, an OpenAI-compatible endpoint. */
 export function createCliLlm(config: CliConfig, apiKey: string, catalog: ModelCatalog): Llm {
   const { baseUrl, azure, temperature, maxTokens } = config.llm

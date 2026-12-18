@@ -4,7 +4,7 @@ import type { GenerationProgress } from "@/lib/jobs/generation"
 import { loadModelCatalog } from "@/lib/modelCatalogFile"
 
 import { loadCliConfig, resolveCliConfig } from "./config"
-import { apiKeyEnv, createCliJobs, runCli, runCliJobs } from "./root"
+import { apiKeyEnv, createCliJobs, requireApiKey, runCli, runCliJobs } from "./root"
 
 const USAGE = `Usage:
   npm run cli -- create <prepDir> [--config-file <file.yml>]
@@ -26,6 +26,15 @@ function fail(): never {
   process.exit(1)
 }
 
+async function apiKeyOrExit(): Promise<string> {
+  try {
+    return requireApiKey(apiKeyEnv(config, await loadModelCatalog()), process.env)
+  } catch (error) {
+    console.error((error as Error).message)
+    process.exit(1)
+  }
+}
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { "config-file": { type: "string" }, job: { type: "string", multiple: true } },
@@ -37,7 +46,6 @@ if (!prepDir || positionals.length > 2) fail()
 const configFile = values["config-file"]
 const config = configFile ? await loadCliConfig(configFile) : resolveCliConfig({})
 const jobIds = values.job ?? []
-const apiKey = command === "run" || command === "all" ? process.env[apiKeyEnv(config, await loadModelCatalog())] : undefined
 const samplesRoot = "data"
 
 switch (command) {
@@ -48,12 +56,13 @@ case "create": {
   break
 }
 case "run": {
-  if (!apiKey) fail()
+  const apiKey = await apiKeyOrExit()
   await runCliJobs({ prepDir, samplesRoot, apiKey, config, jobIds, onProgress: logProgress })
   break
 }
 case "all": {
-  if (!apiKey || jobIds.length > 0) fail()
+  if (jobIds.length > 0) fail()
+  const apiKey = await apiKeyOrExit()
   await runCli({ prepDir, samplesRoot, apiKey, config, onProgress: logProgress })
   break
 }
