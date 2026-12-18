@@ -10,16 +10,20 @@ vi.mock("@/lib/prisma", async () => {
 const runBuilder = vi.fn()
 vi.mock("@/lib/agents/builders", () => ({ BUILDERS: new Proxy({}, { get: () => (...args: unknown[]) => runBuilder(...args) }) }))
 
+const routeAsset = vi.fn()
+vi.mock("@/lib/agents/assets/assetRouter", () => ({ routeAsset: (...args: unknown[]) => routeAsset(...args) }))
+
 const runQuestionReviewer = vi.fn()
 vi.mock("@/lib/agents/QuestionReviewer", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/agents/QuestionReviewer")>()),
   runQuestionReviewer: (...args: unknown[]) => runQuestionReviewer(...args),
 }))
 
+import { createInMemoryStore } from "@/core/inMemoryStore"
 import type { ExecutionConfig } from "@/core/job"
 import type { Llm, ProgressSink } from "@/core/ports"
 import { runJob } from "@/core/runJob"
-import { createQuestionJobDefinition } from "@/lib/jobs/questionJob"
+import { createQuestionJobDefinition, type QuestionJobInput } from "@/lib/jobs/questionJob"
 import { consoleLogger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { noopSampler } from "@/lib/sampler/noopSampler"
@@ -64,8 +68,10 @@ async function makeConcept(userId: string) {
   return { prep, concept }
 }
 
-async function execute(jobId: string) {
-  const definition = createQuestionJobDefinition([ { ...CONCEPT, language: "en" } ], { llm: NOOP_LLM, logger: consoleLogger, sampler: noopSampler, catalog: testCatalog })
+const DEPS = { llm: NOOP_LLM, logger: consoleLogger, sampler: noopSampler, catalog: testCatalog }
+
+async function execute(jobId: string, conceptId: string) {
+  const definition = createQuestionJobDefinition({ concepts: [ { ...CONCEPT, id: conceptId, language: "en" } ], usage: {} }, DEPS)
   return runJob(
     definition,
     { store: createPrismaStore(), llm: NOOP_LLM, progress: NOOP_PROGRESS },
@@ -82,11 +88,7 @@ beforeEach(async () => {
   await prisma.prep.deleteMany()
   runBuilder.mockReset()
   runQuestionReviewer.mockReset()
-})
-
-it("throws when the input concepts span languages", () => {
-  expect(() => createQuestionJobDefinition([ { ...CONCEPT, language: "en" }, { ...CONCEPT, language: "de" } ], { llm: NOOP_LLM, logger: consoleLogger, sampler: noopSampler, catalog: testCatalog }))
-    .toThrow("more than one language")
+  routeAsset.mockReset()
 })
 
 describe("question job", () => {
@@ -101,13 +103,15 @@ describe("question job", () => {
     const job = await store.createJob(OWNER, "question", [ concept.id ], CONFIG, SPEC)
     expect(job.question).toEqual(SPEC)
 
-    const result = await execute(job.id)
+    const result = await execute(job.id, concept.id)
     expect(result).toMatchObject({ committed: true, status: "executed" })
     expect(runBuilder.mock.calls[1][5]).toMatchObject({ question: QUESTION })
 
     const questions = await prisma.question.findMany({ where: { producedByJobId: job.id } })
     expect(questions).toHaveLength(1)
     expect(questions[0]).toMatchObject({ prepId: prep.id, type: "flashcard", difficulty: "easy", language: "en", content: QUESTION.content })
+    expect(await prisma.asset.count()).toBe(0)
+    expect(routeAsset).not.toHaveBeenCalled()
 
     const metas = await prisma.generationMeta.findMany({ where: { jobId: job.id } })
     expect(metas).toHaveLength(4)
@@ -126,7 +130,7 @@ describe("question job", () => {
     const store = createPrismaStore()
     const job = await store.createJob(OWNER, "question", [ concept.id ], CONFIG, SPEC)
 
-    const result = await execute(job.id)
+    const result = await execute(job.id, concept.id)
     expect(result).toMatchObject({ committed: true, status: "failed", failureReason: "No passing review after 2 attempt(s): Needs work" })
     expect(runBuilder).toHaveBeenCalledTimes(2)
 
@@ -144,7 +148,7 @@ describe("question job", () => {
     const store = createPrismaStore()
     const job = await store.createJob(OWNER, "question", [ concept.id ], CONFIG, SPEC)
 
-    const result = await execute(job.id)
+    const result = await execute(job.id, concept.id)
     expect(result).toMatchObject({ committed: true, status: "failed", failureReason: "reviewer down" })
 
     const metas = await prisma.generationMeta.findMany({ where: { jobId: job.id } })
@@ -157,5 +161,100 @@ describe("question job", () => {
     const store = createPrismaStore()
 
     await expect(store.createJob(OTHER, "question", [ concept.id ], CONFIG, SPEC)).rejects.toThrow(ForbiddenError)
+  })
+})
+
+describe("question job steps", () => {
+  const A = { ...CONCEPT, name: "Mitosis", id: "a", language: "en" as const }
+  const B = { ...CONCEPT, name: "Meiosis", id: "b", language: "en" as const }
+  const C = { ...CONCEPT, name: "Osmosis", id: "c", language: "en" as const }
+  const NEEDS_ASSET = { ...QUESTION, content: { ...QUESTION.content, asset_hint: { needed: true, type: "formula", description: "E=mc^2" } } }
+  const ASSET = { type: "formula", blob: "<svg></svg>" }
+  const ASSET_META = { ...META, costUsd: 0.002 }
+  const PASS = { output: { review: REVIEW, passed: true }, meta: META }
+  const REJECT = { output: { review: REVIEW, passed: false }, meta: META }
+
+  const input: QuestionJobInput = { concepts: [ A, B, C ], usage: {} }
+  const store = { ...createInMemoryStore(), existingIds: async (_actorId: string, ids: string[]) => new Set(ids) }
+
+  async function start(inputIds: string[]) {
+    const job = await store.createJob("u", "question", inputIds, CONFIG, SPEC)
+    const attempt = () => runJob(createQuestionJobDefinition(input, DEPS), { store, llm: NOOP_LLM, progress: NOOP_PROGRESS }, { actorId: "u", jobId: job.id, apiKey: "k", signal: new AbortController().signal })
+    return { job, attempt }
+  }
+  const builtConceptNames = (call: number) => (runBuilder.mock.calls[call][0] as { concepts: { name: string }[] }).concepts.map(c => c.name)
+
+  it("runs the asset step only for a hint that needs one, and outputs the finished question", async () => {
+    runBuilder.mockResolvedValue({ output: NEEDS_ASSET, meta: META })
+    runQuestionReviewer.mockResolvedValue(PASS)
+    routeAsset.mockResolvedValue({ output: ASSET, meta: ASSET_META })
+    const { job, attempt } = await start([ "a" ])
+
+    const result = await attempt()
+
+    expect(result).toMatchObject({ status: "executed", output: { conceptIds: [ "a" ], question: NEEDS_ASSET, asset: ASSET } })
+    expect(Object.keys(await store.loadCheckpoints("u", job.id)).sort()).toEqual([ "asset", "mix", "question" ])
+  })
+
+  it("runs no asset step when the hint needs none", async () => {
+    runBuilder.mockResolvedValue({ output: QUESTION, meta: META })
+    runQuestionReviewer.mockResolvedValue(PASS)
+    const { job, attempt } = await start([ "a" ])
+
+    expect(await attempt()).toMatchObject({ status: "executed", output: { asset: null } })
+    expect(routeAsset).not.toHaveBeenCalled()
+    expect(Object.keys(await store.loadCheckpoints("u", job.id)).sort()).toEqual([ "mix", "question" ])
+  })
+
+  it("fails on an asset failure and a retry reuses the built and reviewed question", async () => {
+    runBuilder.mockResolvedValue({ output: NEEDS_ASSET, meta: META })
+    runQuestionReviewer.mockResolvedValue(PASS)
+    routeAsset.mockRejectedValueOnce(new Error("diagram down")).mockResolvedValue({ output: ASSET, meta: ASSET_META })
+    const { attempt } = await start([ "a" ])
+
+    expect(await attempt()).toMatchObject({ status: "failed", failureReason: "diagram down" })
+    expect(await attempt()).toMatchObject({ status: "executed", output: { conceptIds: [ "a" ], asset: ASSET } })
+    expect(runBuilder).toHaveBeenCalledTimes(1)
+    expect(runQuestionReviewer).toHaveBeenCalledTimes(1)
+  })
+
+  it("fails an exhausted review loop; the retry redraws the mix and reuses nothing from the failed one", async () => {
+    runBuilder.mockResolvedValue({ output: QUESTION, meta: META })
+    runQuestionReviewer.mockResolvedValue(REJECT)
+    const { job, attempt } = await start([ "a" ])
+
+    expect(await attempt()).toMatchObject({ status: "failed" })
+    expect(Object.keys(await store.loadCheckpoints("u", job.id)).sort()).toEqual([ "exhausted", "mix" ])
+    expect(builtConceptNames(0)).toEqual([ "Mitosis" ])
+
+    runQuestionReviewer.mockResolvedValue(PASS)
+    const retried = await attempt()
+
+    expect(retried).toMatchObject({ status: "executed" })
+    expect(retried.committed && retried.status === "executed" && retried.output.conceptIds).toHaveLength(1)
+    expect(builtConceptNames(2)).not.toContain("Mitosis")
+    expect(runBuilder).toHaveBeenCalledTimes(3)
+    expect(Object.keys(await store.loadCheckpoints("u", job.id)).sort()).toEqual([ "mix", "question" ])
+  })
+
+  it("keeps the mix when the failure isn't an exhausted review loop", async () => {
+    runBuilder.mockResolvedValue({ output: QUESTION, meta: META })
+    runQuestionReviewer.mockRejectedValueOnce(new Error("reviewer down")).mockResolvedValue(PASS)
+    const { attempt } = await start([ "b" ])
+
+    expect(await attempt()).toMatchObject({ status: "failed", failureReason: "reviewer down" })
+    expect(await attempt()).toMatchObject({ status: "executed", output: { conceptIds: [ "b" ] } })
+  })
+
+  it("redraws a mix of the same size, still different from the failed one", async () => {
+    runBuilder.mockResolvedValue({ output: QUESTION, meta: META })
+    runQuestionReviewer.mockResolvedValueOnce(REJECT).mockResolvedValueOnce(REJECT).mockResolvedValue(PASS)
+    const { attempt } = await start([ "a", "b" ])
+
+    await attempt()
+    const retried = await attempt()
+
+    expect(retried).toMatchObject({ status: "executed", output: { conceptIds: expect.arrayContaining([ "c" ]) } })
+    expect(retried.committed && retried.status === "executed" && retried.output.conceptIds).toHaveLength(2)
   })
 })

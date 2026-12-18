@@ -3,7 +3,7 @@
  * isolation, like `taskBuilder.ts`.
  */
 import type { QuestionSpec } from "@/core/job"
-import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { Concept } from "@/types/pipeline"
 import type { PrepState } from "@/types/prepState"
 
@@ -30,9 +30,9 @@ export interface JobSpec {
 }
 
 /**
- * The jobs for the next unmet stage: one `page` job over the images not yet processed → question tasks → one asset job
- * per question that needs one. Empty when the prep has no images, or its question and asset
- * jobs are already planned — unfinished ones are resumed, not topped up to `target`.
+ * The jobs for the next unmet stage: one `page` job over the images not yet processed → question tasks, each with its
+ * initial concept mix (balanced across the batch; the job redraws it only on retry). Empty when the prep has no images,
+ * or its question jobs are already planned — unfinished ones are resumed, not topped up to `target`.
  * A `target.additionalQuestions` request instead plans that many new question jobs, unless jobs are unfinished.
  */
 export function nextJobs(state: PrepState, target: PlanTarget): JobSpec[] {
@@ -47,7 +47,7 @@ function nextStageJobs(state: PrepState, target: PlanTarget): JobSpec[] {
 
   const requested = target.additionalQuestions
   if (state.questionJobCount > 0 && (requested === undefined || state.unfinishedJobCount > 0)) {
-    return state.assetQuestionIds.map(questionId => ({ type: ASSET_JOB_TYPE, inputIds: [ questionId ], question: null }))
+    return []
   }
 
   return planQuestionJobs(state, target, {

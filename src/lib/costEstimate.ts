@@ -1,5 +1,5 @@
 import type { CostStep, EstimableJob, ObservedUsage, RunEstimate } from "@/core/cost"
-import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { ModelCatalog } from "@/types/modelCatalog"
 
 import { computeCost } from "./pricing"
@@ -7,8 +7,8 @@ import { computeCost } from "./pricing"
 /**
  * Estimates the cost range of running `jobs`, without LLM calls. Observed average tokens per step
  * are priced at each job's own model and tier. A page job costs OCR + extract + merge per image plus one meta call.
- * A question job costs build + review at best, and
- * `maxRetries` further rewrite + review rounds at worst. Throws if a needed step has no observed usage.
+ * A question job costs build + review at best, and `maxRetries` further rewrite + review rounds plus an asset
+ * call (once one has been observed; the hint isn't known beforehand) at worst. Throws if a needed step has no observed usage.
  */
 export function estimateRunCost(catalog: ModelCatalog, jobs: EstimableJob[], observed: ObservedUsage): RunEstimate {
   let lowUsd = 0
@@ -33,13 +33,10 @@ function estimateJob(catalog: ModelCatalog, job: EstimableJob, observed: Observe
     const page = job.inputCount * (cost("ocr") + cost("extract") + cost("merge")) + cost("meta")
     return { low: page, high: page }
   }
-  if (job.type === ASSET_JOB_TYPE) {
-    const asset = cost("asset")
-    return { low: asset, high: asset }
-  }
   if (job.type !== QUESTION_JOB_TYPE) throw new Error(`Unknown job type "${job.type}"`)
 
   const low = cost("build") + cost("review")
   const rewriteCost = observed.rewrite ? cost("rewrite") : cost("build")
-  return { low, high: low + maxRetries * (rewriteCost + cost("review")) }
+  const asset = observed.asset ? cost("asset") : 0
+  return { low, high: low + maxRetries * (rewriteCost + cost("review")) + asset }
 }

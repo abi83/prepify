@@ -3,14 +3,12 @@ import path from "path"
 
 import { createFileStore } from "@/core/fileStore"
 import type { Job } from "@/core/job"
-import { activeAssetHint } from "@/core/lib/assetHint"
 import { countConceptUsage } from "@/core/lib/planner"
 import type { ListUnfinishedJobs, PrepData, PrepImageRef, Store } from "@/core/ports"
-import type { PageJobOutput } from "@/types/jobOutputs"
-import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import type { PageJobOutput, QuestionJobOutput } from "@/types/jobOutputs"
+import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { StoredConcept } from "@/types/pipeline"
 import type { PrepState } from "@/types/prepState"
-import type { GeneratedQuestion } from "@/types/questions"
 
 const IMAGES_DIR = "images"
 const JOBS_DIR = "jobs"
@@ -63,16 +61,10 @@ export function createFilePrep(dir: string): FilePrep {
     })
   }
 
-  /** A question is identified by its `question` job's id; its asset, if any, is the output of its `asset` job. */
-  const questions = () => executed<GeneratedQuestion>(QUESTION_JOB_TYPE)
+  const questions = () => executed<QuestionJobOutput>(QUESTION_JOB_TYPE)
 
   const data: PrepData = {
     listImages,
-    async loadQuestion(_prepId, questionId) {
-      const question = (await questions()).find(({ job }) => job.id === questionId)
-      if (!question) throw new Error(`Question ${questionId} not found`)
-      return { id: questionId, content: question.output.content }
-    },
     async loadState(): Promise<PrepState> {
       const [ images, allConcepts, allQuestions, jobs ] = await Promise.all([
         listImages(),
@@ -80,15 +72,13 @@ export function createFilePrep(dir: string): FilePrep {
         questions(),
         readJobs(),
       ])
-      const assetJobQuestionIds = new Set(jobs.filter(job => job.type === ASSET_JOB_TYPE).flatMap(job => job.inputIds))
       return {
         images: images.map(image => ({ id: image.id, processed: image.ocrResult !== null })),
         concepts: allConcepts,
         questionCount: allQuestions.length,
         questionJobCount: jobs.filter(job => job.type === QUESTION_JOB_TYPE).length,
         unfinishedJobCount: jobs.filter(isUnfinished).length,
-        conceptUsage: countConceptUsage(jobs.filter(job => job.type === QUESTION_JOB_TYPE && job.status === "executed").flatMap(job => job.inputIds)),
-        assetQuestionIds: allQuestions.filter(({ job, output }) => activeAssetHint(output.content) && !assetJobQuestionIds.has(job.id)).map(({ job }) => job.id),
+        conceptUsage: countConceptUsage(allQuestions.flatMap(({ output }) => output.conceptIds)),
       }
     },
     async downloadImage(_prepId, name) {
@@ -100,12 +90,11 @@ export function createFilePrep(dir: string): FilePrep {
   const fileStore = createFileStore(jobsDir)
   const store: Store = {
     ...fileStore,
-    // Job inputs are images, concepts and questions, not jobs.
+    // Job inputs are images and concepts.
     async existingIds(_actorId, ids) {
       const known = new Set([
         ...(await listImages()).map(image => image.id),
         ...(await concepts()).map(concept => concept.id),
-        ...(await questions()).map(({ job }) => job.id),
       ])
       return new Set(ids.filter(id => known.has(id)))
     },

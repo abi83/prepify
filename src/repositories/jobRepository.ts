@@ -10,10 +10,10 @@ import { derivePrepStatus } from "@/core/lib/prepStatus"
 import type { Store } from "@/core/ports"
 import { prisma } from "@/lib/prisma"
 import { toGenerationMeta } from "@/types/generationMeta"
-import { parseJobOutput, type AssetOutput, type OcrJobOutput, type PageJobOutput } from "@/types/jobOutputs"
-import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { parseJobOutput, type OcrJobOutput, type PageJobOutput, type QuestionJobOutput } from "@/types/jobOutputs"
+import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 import type { OcrResult } from "@/types/prep"
-import { difficultySchema, type GeneratedQuestion } from "@/types/questions"
+import { difficultySchema } from "@/types/questions"
 
 import { ForbiddenError, NotFoundError } from "./errors"
 
@@ -51,7 +51,7 @@ export async function interruptStaleJobs(where: Prisma.JobWhereInput = {}): Prom
   })
 }
 
-/** Looks up which Prep owns a job input entity (ADR point 4). `question` (the `asset` job's input) is looked up directly. `prepImage` (processed by the
+/** Looks up which Prep owns a job input entity (ADR point 4). `question` is looked up directly. `prepImage` (processed by the
  *  `page` job) and `concept` (produced by it — via its `producedByJob`, since `Concept` has no direct `prepId`) are the other input entity types. */
 async function findInputOwner(entityId: string): Promise<{ entityType: string; prepId: string } | null> {
   const image = await prisma.prepImage.findUnique({ where: { id: entityId }, select: { prepId: true } })
@@ -381,7 +381,6 @@ type JobWithInputs = JobRow & { inputs: { entityId: string }[] }
 const DOMAIN_WRITERS: Record<string, (tx: Prisma.TransactionClient, job: JobWithInputs, output: never) => Promise<unknown>> = {
   [PAGE_JOB_TYPE]: writePageOutput,
   [QUESTION_JOB_TYPE]: writeQuestionOutput,
-  [ASSET_JOB_TYPE]: writeAssetOutput,
 }
 
 /** Writes an outcome's domain rows and `GenerationMeta` rows (wasted ones flagged) for `job`. */
@@ -427,24 +426,26 @@ function writeOcrOutput(tx: Prisma.TransactionClient, job: JobWithInputs, imageI
   })
 }
 
-/** Creates the `Question` row, typed by the job's `questionType`/`difficulty`, in its input concepts' language. */
-async function writeQuestionOutput(tx: Prisma.TransactionClient, job: JobWithInputs, output: GeneratedQuestion) {
+/**
+ * Creates the `Question` row (typed by the job's `questionType`/`difficulty`, in its concepts' language) and its `Asset`
+ * (an empty blob, which the router yields for `table`/`svg`, writes nothing). The job's concept inputs are
+ * set to the mix the question was built on, which differs from the planned one after a redraw.
+ */
+async function writeQuestionOutput(tx: Prisma.TransactionClient, job: JobWithInputs, output: QuestionJobOutput) {
   if (job.questionType === null || job.difficulty === null) throw new Error(`Job ${job.id} has no questionType/difficulty`)
-  const concepts = await tx.concept.findMany({ where: { id: { in: job.inputs.map(i => i.entityId) } }, select: { language: true } })
-  return tx.question.create({
+  const concepts = await tx.concept.findMany({ where: { id: { in: output.conceptIds } }, select: { language: true } })
+  await tx.jobInput.deleteMany({ where: { jobId: job.id } })
+  await tx.jobInput.createMany({ data: output.conceptIds.map(entityId => ({ jobId: job.id, entityType: "concept", entityId })) })
+  const question = await tx.question.create({
     data: {
       type: job.questionType,
       difficulty: difficultySchema.parse(job.difficulty),
       language: resolveLanguage(concepts),
-      content: output.content as unknown as Prisma.InputJsonValue,
+      content: output.question.content as unknown as Prisma.InputJsonValue,
       prepId: job.prepId,
       producedByJobId: job.id,
     },
   })
-}
-
-/** Creates the question's `Asset` row; an empty blob (the router skips `table`/`svg`) writes nothing. */
-async function writeAssetOutput(tx: Prisma.TransactionClient, job: JobWithInputs, output: AssetOutput) {
-  if (output.blob === "") return
-  return tx.asset.create({ data: { questionId: job.inputs[0].entityId, type: output.type, blob: output.blob, producedByJobId: job.id } })
+  if (output.asset === null || output.asset.blob === "") return
+  await tx.asset.create({ data: { questionId: question.id, type: output.asset.type, blob: output.asset.blob, producedByJobId: job.id } })
 }

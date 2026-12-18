@@ -183,7 +183,7 @@ model Asset {
   questionId String   @unique
   type       String
   blob       String
-  // Set by the `asset` job; null for assets generated before it existed, or if that job is deleted.
+  // The `question` job that generated it; null if that job is deleted.
   producedByJobId String?
   createdAt  DateTime @default(now())
 

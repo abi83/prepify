@@ -9,14 +9,13 @@ import { Button } from "@/components/ui/button"
 import { formatDate } from "@/lib/format"
 import { formatCost } from "@/lib/pricing"
 import type { JobGeneration } from "@/repositories/prepStateRepository"
-import { ASSET_JOB_TYPE, PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
+import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
 
 import type { PrepTabProps } from "./types"
 
 const JOB_TYPE_LABELS: Record<string, string> = {
   [PAGE_JOB_TYPE]: "Page job",
   [QUESTION_JOB_TYPE]: "Question",
-  [ASSET_JOB_TYPE]: "Asset",
 }
 
 function jobTypeLabel(type: string): string {

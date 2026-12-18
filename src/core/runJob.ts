@@ -50,6 +50,8 @@ export interface JobRunContext {
   signal: AbortSignal
   /** Runs a checkpointed step: skipped (stored output returned) on a rerun if already completed. */
   step: StepRunner
+  /** Drops every checkpoint (their calls become wasted) so the steps that follow run afresh. */
+  clearSteps(): Promise<void>
 }
 
 /** A job type declares its own output shape and how to produce it; `inputIds` existence and
@@ -117,6 +119,10 @@ export async function runJob<TOutput>(
     progress,
     signal,
     step: createStepRunner(store, actorId, jobId, saved),
+    async clearSteps() {
+      await store.clearCheckpoints(actorId, jobId)
+      for (const key of Object.keys(saved)) delete saved[key]
+    },
   }
 
   let outcome: JobOutcome<TOutput>

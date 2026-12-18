@@ -92,6 +92,19 @@ export function weightedPick(concepts: Concept[], exclude?: Set<string>, usage?:
 }
 
 /**
+ * A fresh mix of `size` distinct concepts for a retried question, weighted like `buildQuestionTasks`
+ * but avoiding the `avoid`ed (failed) mix whenever enough other concepts exist.
+ */
+export function drawConceptMix(concepts: Concept[], size: number, avoid: Set<string>, usage: Map<string, number>): Concept[] {
+  const fresh = concepts.filter(concept => !avoid.has(concept.name))
+  const pool = fresh.length >= size ? fresh : concepts
+  if (pool.length < size) throw new Error(`Cannot draw ${size} concepts from ${pool.length}`)
+  const mix: Concept[] = []
+  for (let i = 0; i < size; i++) mix.push(weightedPick(pool, new Set(mix.map(concept => concept.name)), usage))
+  return mix
+}
+
+/**
  * Assigns one question type, one difficulty and 1–3 concepts to each task slot:
  * - builds a type pool and a difficulty pool from config
  * - concept count comes from the difficulty tier (easy 1–2, medium 2, hard 2–3),

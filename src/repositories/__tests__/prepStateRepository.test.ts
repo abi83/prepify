@@ -59,25 +59,6 @@ describe("prepStateRepository", () => {
     expect(images).toEqual([ { id: pending.id, processed: false }, { id: done.id, processed: true } ])
   })
 
-  it("lists questions that need an asset and have neither an asset nor an asset job", async () => {
-    const prep = await prepRepository.createPrep(OWNER, { title: "Assets", language: "en" })
-    const hint = (needed: boolean) => ({ needed, type: needed ? "formula" : null, description: needed ? "E=mc^2" : null })
-    const question = (needed: boolean) => prisma.question.create({ data: { prepId: prep.id, language: "en", type: "flashcard", content: { asset_hint: hint(needed) } } })
-    const [ plain, pending, withAsset, withJob ] = await Promise.all([ question(false), question(true), question(true), question(true) ])
-    await prisma.asset.create({ data: { questionId: withAsset.id, type: "formula", blob: "<svg></svg>" } })
-    await prisma.job.create({
-      data: {
-        prepId: prep.id, type: "asset", status: "failed", failureReason: "boom", model: "m", tier: "flex", timeoutMs: 1, maxRetries: 0, createdBy: OWNER,
-        inputs: { create: [ { entityType: "question", entityId: withJob.id } ] },
-      },
-    })
-
-    const state = await loadPrepState(prep.id)
-
-    expect(state.assetQuestionIds).toEqual([ pending.id ])
-    expect(state.assetQuestionIds).not.toContain(plain.id)
-  })
-
   it("loads each concept with its job's generation calls, wasted ones included", async () => {
     const prep = await prepRepository.createPrep(OWNER, { title: "Concepts", language: "en" })
     const conceptsJob = await prisma.job.create({

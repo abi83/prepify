@@ -14,7 +14,6 @@ import * as jobRepository from "@/repositories/jobRepository"
 import * as prepImageRepository from "@/repositories/prepImageRepository"
 import * as prepRepository from "@/repositories/prepRepository"
 import * as prepStateRepository from "@/repositories/prepStateRepository"
-import * as questionRepository from "@/repositories/questionRepository"
 import { testCatalog } from "@/test/modelCatalog"
 
 const OWNER = "user-owner"
@@ -56,7 +55,6 @@ function ports(llm: Llm): RunnerPorts {
     data: {
       loadState: prepStateRepository.loadPrepState,
       listImages: prepId => prepImageRepository.listImages(OWNER, prepId),
-      loadQuestion: (prepId, questionId) => questionRepository.getOwned(OWNER, prepId, questionId),
       downloadImage: async () => ({ base64: "eA==", mimeType: "image/png" }),
     },
     listUnfinishedJobs: jobRepository.listUnfinishedJobs,
