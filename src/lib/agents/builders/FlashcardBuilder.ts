@@ -60,7 +60,7 @@ export async function runFlashcardBuilder(
   const langInstruction = language !== "en" ? `\nRespond in ${language}.` : ""
   const result = await runAgent({
     name: "FlashcardBuilder",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT + langInstruction,
     userContent: { textContent: `${formatConcepts(task.concepts)}\n\n${difficultyInstructions(task, "no-distractors")}${rewriteInstructions(rewrite)}` },
     schema: responseSchema,

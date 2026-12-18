@@ -67,7 +67,7 @@ export async function runFillTheGapBuilder(
   const langInstruction = language !== "en" ? `\nRespond in ${language}.` : ""
   const result = await runAgent({
     name: "FillTheGapBuilder",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT + langInstruction,
     userContent: { textContent: `${formatConcepts(task.concepts)}\n\n${difficultyInstructions(task, "with-distractors")}${rewriteInstructions(rewrite)}` },
     schema: responseSchema,

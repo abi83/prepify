@@ -36,7 +36,7 @@ export async function runMoleculeAgent(
 ): Promise<AgentResult<string>> {
   const result = await runAgent({
     name: "MoleculeAgent",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT,
     userContent: { textContent: `Generate SMILES for: ${description}` },
     schema: responseSchema,

@@ -87,7 +87,7 @@ export async function runConceptExtractor(
 
   const { output, meta } = await runAgent({
     name: "ConceptExtractor",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT + langInstruction,
     userContent: { textContent: `Source text:\n\n${serialized}` },
     schema: conceptsResponseSchema,

@@ -47,7 +47,7 @@ export async function runDiagramAgent(
 ): Promise<AgentResult<string>> {
   const result = await runAgent({
     name: "DiagramAgent",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT,
     userContent: { textContent: `Generate a Mermaid diagram for: ${description}` },
     schema: responseSchema,

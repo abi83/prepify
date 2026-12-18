@@ -133,7 +133,7 @@ export async function runQuestionReviewer(
   const langInstruction = language !== "en" ? `\nAll comments must be in ${language}.` : ""
   const result = await runAgent({
     name: "QuestionReviewer",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: `${SYSTEM_PROMPT_BASE}\n\n${difficultyRubric(task)}${langInstruction}`,
     userContent: { textContent: `${formatConcepts(task)}\n\nQuestion to review:\n${JSON.stringify(question, null, 2)}` },
     schema: reviewSchema.refine(

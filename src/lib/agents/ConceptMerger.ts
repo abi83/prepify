@@ -48,7 +48,7 @@ export async function runConceptMerger(
 
   const result = await runAgent({
     name: "ConceptMerger",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT,
     userContent: { textContent: JSON.stringify({ existing: existing.map(brief), incoming: incoming.map(brief) }) },
     schema: mergerResponseSchema,
