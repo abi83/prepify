@@ -31,33 +31,34 @@ function toOpenAiMessage(message: LlmMessage): OpenAI.ChatCompletionMessageParam
 /** OpenAI's default; sent explicitly so a sample always records the value used. */
 export const DEFAULT_TEMPERATURE = 1
 
-/** `Llm` over the OpenAI chat-completions API (or any compatible `baseUrl`); safe to run in the browser. */
-export class OpenAiLlm implements Llm {
-  private readonly client: OpenAI
+interface ChatCompletionsOptions {
+  client: OpenAI
+  temperature: number
+  maxTokens: number | undefined
+  capParam: "max_tokens" | "max_completion_tokens"
+  /** `false` for providers with a single tier, which reject `service_tier`. */
+  sendTier: boolean
+  /** Maps the catalog model id to the id the endpoint expects. */
+  wireModel: (catalogId: string) => string
+}
+
+/** `Llm` over any OpenAI-SDK chat-completions client; safe to run in the browser. */
+export class ChatCompletionsLlm implements Llm {
+  protected readonly client: OpenAI
   private readonly temperature: number
   private readonly maxTokensOverride: number | undefined
-  private readonly capParam: "max_tokens" | "max_completion_tokens"
+  private readonly capParam: ChatCompletionsOptions["capParam"]
+  private readonly sendTier: boolean
+  private readonly wireModel: (catalogId: string) => string
 
-  /** `maxTokensOverride` replaces every request's `maxTokens`; the response reports the value actually sent. */
-  constructor({ apiKey, baseUrl, temperature = DEFAULT_TEMPERATURE, maxTokens }: { apiKey: string; baseUrl?: string; temperature?: number; maxTokens?: number }) {
+  /** `maxTokens` replaces every request's `maxTokens`; the response reports the value actually sent. */
+  constructor({ client, temperature, maxTokens, capParam, sendTier, wireModel }: ChatCompletionsOptions) {
+    this.client = client
     this.temperature = temperature
     this.maxTokensOverride = maxTokens
-    // OpenAI's newer models reject `max_tokens`; OpenAI-compatible local servers (LM Studio) document only `max_tokens`.
-    this.capParam = baseUrl === undefined ? "max_completion_tokens" : "max_tokens"
-    // maxRetries: 0 — `runAgent`'s backoff loop is the only retry path; the SDK must not add a second one under it.
-    this.client = new OpenAI({ apiKey, baseURL: baseUrl, dangerouslyAllowBrowser: true, maxRetries: 0 })
-  }
-
-  /** `false` when the provider rejects the key (401/403, or a CORS-blocked 401); any other failure throws. */
-  async isKeyValid(): Promise<boolean> {
-    try {
-      await this.client.models.list()
-      return true
-    } catch (err) {
-      if (err instanceof OpenAI.APIError && (err.status === 401 || err.status === 403)) return false
-      if (isBlockedConnection(err)) return false
-      throw err
-    }
+    this.capParam = capParam
+    this.sendTier = sendTier
+    this.wireModel = wireModel
   }
 
   async complete(request: LlmRequest, signal: AbortSignal): Promise<LlmResponse> {
@@ -65,10 +66,10 @@ export class OpenAiLlm implements Llm {
     try {
       const response = await this.client.chat.completions.create(
         {
-          model: request.model,
+          model: this.wireModel(request.model),
           messages: request.messages.map(toOpenAiMessage),
           response_format: zodResponseFormat(request.responseFormat.schema, toSchemaName(request.responseFormat.name)),
-          service_tier: request.tier as OpenAI.ChatCompletionCreateParams["service_tier"],
+          ...(this.sendTier && { service_tier: request.tier as OpenAI.ChatCompletionCreateParams["service_tier"] }),
           temperature: this.temperature,
           [this.capParam]: maxTokens,
         },
@@ -89,6 +90,34 @@ export class OpenAiLlm implements Llm {
         throw new NonRetryableLlmError(err.message, err)
       }
       if (isBlockedConnection(err)) throw new NonRetryableLlmError(INVALID_KEY_MESSAGE, err)
+      throw err
+    }
+  }
+}
+
+/** `Llm` over the OpenAI API (or any compatible `baseUrl`). */
+export class OpenAiLlm extends ChatCompletionsLlm {
+  constructor({ apiKey, baseUrl, temperature = DEFAULT_TEMPERATURE, maxTokens }: { apiKey: string; baseUrl?: string; temperature?: number; maxTokens?: number }) {
+    super({
+      // maxRetries: 0 — `runAgent`'s backoff loop is the only retry path; the SDK must not add a second one under it.
+      client: new OpenAI({ apiKey, baseURL: baseUrl, dangerouslyAllowBrowser: true, maxRetries: 0 }),
+      temperature,
+      maxTokens,
+      // OpenAI's newer models reject `max_tokens`; OpenAI-compatible local servers (LM Studio) document only `max_tokens`.
+      capParam: baseUrl === undefined ? "max_completion_tokens" : "max_tokens",
+      sendTier: true,
+      wireModel: id => id,
+    })
+  }
+
+  /** `false` when the provider rejects the key (401/403, or a CORS-blocked 401); any other failure throws. */
+  async isKeyValid(): Promise<boolean> {
+    try {
+      await this.client.models.list()
+      return true
+    } catch (err) {
+      if (err instanceof OpenAI.APIError && (err.status === 401 || err.status === 403)) return false
+      if (isBlockedConnection(err)) return false
       throw err
     }
   }

@@ -18,6 +18,12 @@ lmstudio:
   models:
     qwen/qwen3.8-27b: { label: "Qwen 3.8 27B (local)", input: 0, cachedInput: 0, output: 0 }
     google/gemma-4-26b-a4b: { label: "Gemma 4 26B A4B (local)", input: 0, cachedInput: 0, output: 0 }
+# Azure OpenAI: single `default` tier. Ids carry an `azure/` prefix because `gpt-6.1-sol` is already listed under openai; the prefix is stripped on the wire.
+azure:
+  models:
+    # TODO(#520): fill in the price (no OpenAI entry to copy)
+    azure/gpt-5.4: { label: "GPT-5.4 (Azure)", input: 0, cachedInput: 0, output: 0 }
+    azure/gpt-6.1-sol: { label: "GPT-6.1 Sol (Azure)", input: 2.00, cachedInput: 0.10, output: 10.00 }
 # Gemini API. `default` is Gemini's standard tier; flex is billed at half price.
 gemini:
   tiers:

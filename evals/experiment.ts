@@ -3,6 +3,8 @@ import { readFile } from "fs/promises"
 import { parse } from "yaml"
 import { z } from "zod"
 
+import { azureConnectionSchema } from "@/lib/llm/azureLlm"
+
 /** Where samples or results live: a local directory or a GCS bucket (ADC auth). */
 const locationSchema = z.union([
   z.strictObject({ dir: z.string().min(1) }),
@@ -25,6 +27,8 @@ const experimentSchema = z.strictObject({
     metric: z.string().min(1),
     /** Overrides the OpenAI endpoint, e.g. a local server. */
     baseUrl: z.url().optional(),
+    /** Required when the evaluator's model is an Azure one; the deployment is per user. */
+    azure: azureConnectionSchema.optional(),
     timeoutMs: z.number().int().positive(),
     /** Max judge calls in flight. */
     concurrency: z.number().int().positive(),

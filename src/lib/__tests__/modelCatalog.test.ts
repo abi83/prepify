@@ -1,6 +1,9 @@
+import path from "path"
+
 import { describe, expect, it } from "vitest"
 
 import { assertModelAndTier, parseModelCatalog, providerModels, rateFor } from "@/lib/modelCatalog"
+import { readModelCatalog } from "@/lib/modelCatalogFile"
 
 const model = { label: "M", input: 1, cachedInput: 0.1, output: 4 }
 
@@ -55,5 +58,15 @@ describe("providerModels / assertModelAndTier", () => {
     expect(() => assertModelAndTier(catalog, "tiered", "b", "default")).toThrow(/belongs to "tierless"/)
     expect(() => assertModelAndTier(catalog, "tiered", "missing", "default")).toThrow(/not in the model catalog/)
     expect(() => assertModelAndTier(catalog, "tiered", "a", "priority")).toThrow(/not available/)
+  })
+})
+
+describe("config/models.yml azure provider", () => {
+  it("lists Azure models under prefixed ids with the single default tier", async () => {
+    const real = await readModelCatalog(path.join(process.cwd(), "config", "models.yml"))
+    expect(providerModels(real, "azure").map(m => m.id)).toEqual([ "azure/gpt-5.4", "azure/gpt-6.1-sol" ])
+    expect(real.models["gpt-6.1-sol"].provider).toBe("openai")
+    expect(() => rateFor(real, "azure/gpt-5.4", "default")).not.toThrow()
+    expect(() => rateFor(real, "azure/gpt-5.4", "flex")).toThrow(/not available/)
   })
 })
