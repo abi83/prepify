@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { createInMemoryStore } from "@/core/inMemoryStore"
-import type { ExecutionConfig } from "@/core/job"
+import type { ExecutionConfig, Job } from "@/core/job"
 import type { Llm } from "@/core/ports"
-import { DEFAULT_CONCURRENCY, DEFAULT_JOB_SETTINGS, createNextJobs, runCreatedJobs, runGeneration, runPages, untracked, type GenerationParams, type RunnerPorts } from "@/lib/jobs/generation"
+import { estimateRunCost } from "@/lib/costEstimate"
+import { DEFAULT_CONCURRENCY, DEFAULT_JOB_SETTINGS, planJobs, runGeneration, runJobs, runPages, untracked, type GenerationParams, type RunnerPorts, type RunSelection } from "@/lib/jobs/generation"
 import { testCatalog } from "@/test/modelCatalog"
 import type { PrepState } from "@/types/prepState"
 
@@ -107,62 +108,111 @@ describe("generation with swapped roots", () => {
   })
 })
 
-describe("create/run split", () => {
-  const TWO_IMAGES: PrepState = { images: [ { id: "i1", processed: false }, { id: "i2", processed: false } ], concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {} }
+describe("plan/run split", () => {
   const unusedLlm: Llm = { complete: () => { throw new Error("unused") } }
+  const TWO_IMAGES: PrepState = { images: [ { id: "i1", processed: false }, { id: "i2", processed: false } ], concepts: [], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {} }
+  const PLANNABLE: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 0, questionJobCount: 0, unfinishedJobCount: 0, conceptUsage: {} }
+  const planParams = { actorId: "u1", prepId: "p1", config: CONFIG, target: TARGET }
+  const run = (selection: RunSelection) => ({ ...params(), selection })
 
-  function twoImageRoot() {
-    const ports = root(unusedLlm, TWO_IMAGES)
-    ports.data.listImages = async () => [ { id: "i1", gcsKey: "k1", ocrResult: null, language: null }, { id: "i2", gcsKey: "k2", ocrResult: null, language: null } ]
+  /** Ports whose `listUnfinishedJobs` reads the store like the real repository does. */
+  function livePorts(state: PrepState): RunnerPorts {
+    const ports = root(unusedLlm, state)
+    const created: Job[] = []
+    const createJob = ports.store.createJob.bind(ports.store)
+    ports.store.createJob = async (...args) => {
+      const job = await createJob(...args)
+      created.push(job)
+      return job as never
+    }
+    ports.listUnfinishedJobs = async () => {
+      const jobs = await Promise.all(created.map(job => ports.store.getJob("u1", job.id)))
+      return jobs.filter((job): job is Job => job !== null && job.status !== "executed" && job.status !== "superseded")
+    }
     return ports
   }
-  const runParams = (jobIds: string[]) => ({ ...params(), jobIds })
 
-  it("createNextJobs persists created jobs carrying the config and runs nothing", async () => {
-    const ports = twoImageRoot()
+  it("planJobs persists created jobs carrying the config and runs nothing", async () => {
+    const ports = livePorts(TWO_IMAGES)
     h.llmsSeen.length = 0
 
-    const jobs = await createNextJobs(ports, { actorId: "u1", prepId: "p1", config: CONFIG, target: TARGET })
+    const jobs = await planJobs(ports, planParams)
 
     expect(jobs).toMatchObject([ { type: "page", inputIds: [ "i1", "i2" ], status: "created", config: CONFIG } ])
-    expect(await ports.store.getJob("u1", jobs[0].id)).toMatchObject({ status: "created", config: CONFIG })
     expect(h.llmsSeen).toEqual([])
   })
 
-  it("createNextJobs throws while unfinished jobs exist", async () => {
-    const ports = twoImageRoot()
-    const unfinished = await ports.store.createJob("u1", "page", [ "i1" ], CONFIG)
+  it("planJobs creates every question job up front, without LLM calls", async () => {
+    const ports = livePorts(PLANNABLE)
 
-    await expect(createNextJobs({ ...ports, listUnfinishedJobs: async () => [ unfinished ] }, { actorId: "u1", prepId: "p1", config: CONFIG, target: TARGET }))
-      .rejects.toThrow(unfinished.id)
+    const jobs = await planJobs(ports, { ...planParams, target: { ...TARGET, questionCount: 1000 } })
+
+    expect(jobs).toHaveLength(1000)
+    expect(jobs.every(job => job.type === "question" && job.status === "created")).toBe(true)
   })
 
-  it("runCreatedJobs executes only the given ids", async () => {
-    const ports = twoImageRoot()
-    const [ first ] = await createNextJobs(ports, { actorId: "u1", prepId: "p1", config: CONFIG, target: TARGET })
-    const second = await ports.store.createJob("u1", "page", [ "i2" ], CONFIG)
+  it("planJobs is idempotent: unfinished jobs are returned, not duplicated", async () => {
+    const ports = livePorts(TWO_IMAGES)
+    const first = await planJobs(ports, planParams)
+    const createJob = vi.spyOn(ports.store, "createJob")
 
-    await runCreatedJobs(ports, runParams([ first.id ]))
+    const again = await planJobs(ports, planParams)
 
-    expect(await ports.store.getJob("u1", first.id)).toMatchObject({ status: "executed" })
-    expect(await ports.store.getJob("u1", second.id)).toMatchObject({ status: "created" })
+    expect(again.map(job => job.id)).toEqual(first.map(job => job.id))
+    expect(createJob).not.toHaveBeenCalled()
   })
 
-  it("runCreatedJobs without ids executes every unfinished job", async () => {
-    const ports = twoImageRoot()
-    const created = await createNextJobs(ports, { actorId: "u1", prepId: "p1", config: CONFIG, target: TARGET })
+  it("runJobs with ids executes only those and leaves the rest created", async () => {
+    const ports = livePorts(PLANNABLE)
+    const jobs = await planJobs(ports, { ...planParams, target: { ...TARGET, questionCount: 10 } })
+    const chosen = jobs.slice(0, 7).map(job => job.id)
 
-    await runCreatedJobs({ ...ports, listUnfinishedJobs: async () => created }, runParams([]))
+    const summary = await runJobs(ports, run({ ids: chosen }))
 
-    for (const job of created) expect(await ports.store.getJob("u1", job.id)).toMatchObject({ status: "executed" })
+    expect(summary.results.map(result => result.jobId).sort()).toEqual([ ...chosen ].sort())
+    expect(summary.results.every(result => result.status === "executed")).toBe(true)
+    for (const job of jobs.slice(7)) expect(await ports.store.getJob("u1", job.id)).toMatchObject({ status: "created" })
   })
 
-  it("runCreatedJobs throws on unknown and already executed ids", async () => {
-    const ports = twoImageRoot()
-    const [ first ] = await createNextJobs(ports, { actorId: "u1", prepId: "p1", config: CONFIG, target: TARGET })
-    await runCreatedJobs(ports, runParams([ first.id ]))
+  it("runJobs with a limit runs the first N and reports the rest as skipped", async () => {
+    const ports = livePorts(PLANNABLE)
+    const jobs = await planJobs(ports, { ...planParams, target: { ...TARGET, questionCount: 5 } })
 
-    await expect(runCreatedJobs(ports, runParams([ "job-999" ]))).rejects.toThrow("Unknown job")
-    await expect(runCreatedJobs(ports, runParams([ first.id ]))).rejects.toThrow("already executed")
+    const summary = await runJobs(ports, run({ limit: 2 }))
+
+    expect(summary.results.map(result => result.jobId).sort()).toEqual(jobs.slice(0, 2).map(job => job.id).sort())
+    expect(summary.skipped).toEqual(jobs.slice(2).map(job => job.id))
+  })
+
+  it("runJobs reports a failed job without throwing", async () => {
+    const ports = livePorts(PLANNABLE)
+    const [ job ] = await planJobs(ports, planParams)
+    h.questionFailures = 1
+
+    const summary = await runJobs(ports, run({ ids: [ job.id ] }))
+
+    expect(summary.results).toEqual([ { jobId: job.id, status: "failed", reason: expect.stringContaining("rejected") } ])
+  })
+
+  it("runJobs with a budget stops before the cumulative high estimate exceeds it", async () => {
+    const ports = livePorts(PLANNABLE)
+    const jobs = await planJobs(ports, { ...planParams, config: { ...CONFIG, model: "gpt-5-nano" }, target: { ...TARGET, questionCount: 5 } })
+    const usage = { promptTokens: 1_000_000, cachedTokens: 0, completionTokens: 0 }
+    const observed = { build: usage, review: usage }
+    const one = estimateRunCost(ports.catalog, [ { type: "question", inputCount: 1, config: jobs[0].config } ], observed).highUsd
+
+    const summary = await runJobs(ports, run({ budgetUsd: one * 2.5, observed }))
+
+    expect(summary.results).toHaveLength(2)
+    expect(summary.skipped).toHaveLength(3)
+  })
+
+  it("runJobs throws on unknown and already executed ids", async () => {
+    const ports = livePorts(TWO_IMAGES)
+    const [ first ] = await planJobs(ports, planParams)
+    await runJobs(ports, run({ ids: [ first.id ] }))
+
+    await expect(runJobs(ports, run({ ids: [ "job-999" ] }))).rejects.toThrow("Unknown job")
+    await expect(runJobs(ports, run({ ids: [ first.id ] }))).rejects.toThrow("executed")
   })
 })

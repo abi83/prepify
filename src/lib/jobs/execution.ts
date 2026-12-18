@@ -210,7 +210,25 @@ export async function executePrep(deps: ExecutionDeps, params: ExecutionParams, 
   }
 }
 
-/** Runs exactly `jobs` through the engine's stage ordering and failure policy, planning and replacing nothing. */
-export async function executeJobs(deps: RunDeps, params: RunParams, jobs: Job[]): Promise<void> {
-  await runJobSet({ deps, params, progress: new JobSetProgress(deps.progress) }, jobs, null)
+/** One job's outcome from `executeJobs`; a job that threw or lost its commit race counts as failed. */
+export type JobResult = { jobId: string; status: "executed" } | { jobId: string; status: "failed"; reason: string }
+
+/**
+ * Runs exactly `jobs`, stage by stage (later stages see earlier outputs), concurrently within a stage. Plans and
+ * replaces nothing and never throws on a job's failure: every job gets a result.
+ */
+export async function executeJobs(deps: RunDeps, params: RunParams, jobs: Job[]): Promise<JobResult[]> {
+  const run: Run = { deps, params, progress: new JobSetProgress(deps.progress) }
+  run.progress.add(jobs)
+  const results: JobResult[] = []
+  for (const stage of JOB_STAGES) {
+    const stageJobs = jobs.filter(job => stageOf(job.type) === stage)
+    if (stageJobs.length === 0) continue
+    run.progress.report(stage)
+    for (const { job, problem, failureReason } of await settleJobs(run, stageJobs)) {
+      const reason = problem ?? failureReason
+      results.push(reason === null ? { jobId: job.id, status: "executed" } : { jobId: job.id, status: "failed", reason })
+    }
+  }
+  return results
 }
