@@ -2,7 +2,7 @@ import type { JobStatus } from "@/core/job"
 import { PAGE_JOB_TYPE } from "@/types/jobTypes"
 import type { PrepStatus } from "@/types/prep"
 
-/** Jobs whose terminal failure leaves the prep unusable; a failed question or asset job doesn't. */
+/** Jobs whose terminal failure leaves the prep unusable; a failed question job doesn't. */
 const PIPELINE_BLOCKING_TYPES: ReadonlySet<string> = new Set([ PAGE_JOB_TYPE ])
 
 export interface StatusJob {
