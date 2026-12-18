@@ -2,6 +2,7 @@
 import type { ExecutionConfig, JobOutcome, JobRunResult, QuestionSpec } from "./job"
 import type { Llm, ProgressSink, Store } from "./ports"
 import type { AgentMeta } from "./sampler"
+import { createStepRunner, type StepRunner } from "./steps"
 
 export class JobNotFoundError extends Error {
   constructor(public readonly jobId: string) {
@@ -47,6 +48,8 @@ export interface JobRunContext {
   llm: Llm
   progress: ProgressSink
   signal: AbortSignal
+  /** Runs a checkpointed step: skipped (stored output returned) on a rerun if already completed. */
+  step: StepRunner
 }
 
 /** A job type declares its own output shape and how to produce it; `inputIds` existence and
@@ -78,7 +81,8 @@ function isAbort(signal: AbortSignal, err: unknown): boolean {
  * Loads the job, verifies its declared `inputIds` all exist, runs it, then commits the
  * outcome and flips status in one conditional transaction. A `created` or `failed` job is
  * runnable — `failed` is how retry works, there's no separate retry path. `executed` is
- * terminal. Cancellation via `signal` propagates without committing anything, leaving the
+ * terminal. Completed steps (`ctx.step`) are checkpointed, so a rerun of a `failed` job
+ * skips them; force-retry calls `store.clearCheckpoints` first. Cancellation via `signal` propagates without committing anything, leaving the
  * job exactly as runnable as it was before this call.
  */
 export async function runJob<TOutput>(
@@ -102,6 +106,8 @@ export async function runJob<TOutput>(
   const missingIds = job.inputIds.filter(id => !existing.has(id))
   if (missingIds.length > 0) throw new MissingDependencyError(jobId, missingIds)
 
+  const saved = await store.loadCheckpoints(actorId, jobId)
+
   const context: JobRunContext = {
     job: { id: job.id, type: job.type, inputIds: job.inputIds, config: job.config, question: job.question },
     actorId,
@@ -110,6 +116,7 @@ export async function runJob<TOutput>(
     llm,
     progress,
     signal,
+    step: createStepRunner(store, actorId, jobId, saved),
   }
 
   let outcome: JobOutcome<TOutput>

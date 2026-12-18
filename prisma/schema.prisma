@@ -150,10 +150,29 @@ model GenerationMeta {
   // Billed but discarded: the call's output isn't the one that became the final Question.
   wasted           Boolean  @default(false)
   generatedAt      DateTime @default(now())
+  // Set while the call's step checkpoint stands; clearing the checkpoint (force-retry) detaches it and flags the call wasted.
+  checkpointId     String?
 
-  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job        Job            @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  checkpoint JobCheckpoint? @relation(fields: [checkpointId], references: [id], onDelete: SetNull)
 
   @@index([jobId])
+  @@index([checkpointId])
+}
+
+// A completed step of a job (#523): a rerun skips it. `key` is chosen by the job definition;
+// the unique pair makes the step commit conditional, so two runners can't both commit it.
+model JobCheckpoint {
+  id        String   @id @default(uuid())
+  jobId     String
+  key       String
+  output    Json
+  createdAt DateTime @default(now())
+
+  job             Job              @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  generationMetas GenerationMeta[]
+
+  @@unique([jobId, key])
 }
 
 model Asset {
@@ -193,7 +212,7 @@ model Job {
   tier          String
   timeoutMs     Int
   maxRetries    Int
-  // Runs that claimed this job; a `failed` one at MAX_JOB_ATTEMPTS is terminal until the user retries it.
+  // Failed commits; at MAX_JOB_ATTEMPTS automatic resume stops, an explicit retry resets it.
   attempts      Int       @default(0)
   // A `question` job's task spec (#273) — not entities, so JobInput can't carry them. Null for other job types.
   questionType  String?
@@ -214,6 +233,7 @@ model Job {
   producedQuestions Question[]
   producedAssets    Asset[]
   generationMetas   GenerationMeta[]
+  checkpoints       JobCheckpoint[]
   @@index([prepId, type, status])
 }
 

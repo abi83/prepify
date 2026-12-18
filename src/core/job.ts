@@ -5,7 +5,7 @@
 
 import type { AgentMeta } from "./sampler"
 
-/** Failed commits after which a `failed` job stops being resumed. */
+/** Failed commits after which a `failed` job stops being resumed automatically. Every failure stays retriable: an explicit retry resets the count. */
 export const MAX_JOB_ATTEMPTS = 3
 
 export type JobStatus = "created" | "running" | "interrupted" | "executed" | "failed" | "superseded"
@@ -39,8 +39,15 @@ export type Job<TOutput = unknown> =
   | { id: string; type: string; status: "failed"; inputIds: string[]; config: ExecutionConfig; question: QuestionSpec | null; output: null; failureReason: string; terminal: boolean }
   | { id: string; type: string; status: "superseded"; inputIds: string[]; config: ExecutionConfig; question: QuestionSpec | null; output: null; failureReason: string }
 
+/** What a completed step yields: its JSON-serializable output and the LLM calls behind it. */
+export interface StepResult<TOutput> {
+  output: TOutput
+  metas: AgentMeta[]
+}
+
 /** What a job's `run` returns: its output plus the LLM calls behind it. `wastedMetas` are
- *  calls whose result was discarded (rejected attempts). */
+ *  calls whose result was discarded (rejected attempts). Metas of calls made inside `ctx.step` are
+ *  persisted with their checkpoint and must not be repeated here. */
 export interface JobRunResult<TOutput> {
   output: TOutput
   metas: AgentMeta[]

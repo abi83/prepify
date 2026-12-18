@@ -120,4 +120,56 @@ describe.each(Object.entries(factories))("Store contract: %s", (_name, makeStore
     expect(results.filter(Boolean)).toHaveLength(1)
     expect(await store.getJob(ACTOR, job.id)).toMatchObject({ output: results[0] ? "first" : "second" })
   })
+
+  describe("checkpoints", () => {
+    it("saves a step once and loads its output", async () => {
+      const store = await makeStore()
+      const job = await store.createJob(ACTOR, "page", [], CONFIG)
+      expect(await store.loadCheckpoints(ACTOR, job.id)).toEqual({})
+
+      expect(await store.saveCheckpoint(ACTOR, job.id, "ocr:1", { text: "x" }, [])).toBe(true)
+      expect(await store.saveCheckpoint(ACTOR, job.id, "ocr:1", { text: "other" }, [])).toBe(false)
+
+      expect(await store.loadCheckpoints(ACTOR, job.id)).toEqual({ "ocr:1": { text: "x" } })
+    })
+
+    it("lets exactly one of two concurrent saves of a key win", async () => {
+      const store = await makeStore()
+      const job = await store.createJob(ACTOR, "page", [], CONFIG)
+      const results = await Promise.all([
+        store.saveCheckpoint(ACTOR, job.id, "k", "first", []),
+        store.saveCheckpoint(ACTOR, job.id, "k", "second", []),
+      ])
+      expect(results.filter(Boolean)).toHaveLength(1)
+    })
+
+    it("keeps checkpoints across a failed commit", async () => {
+      const store = await makeStore()
+      const job = await store.createJob(ACTOR, "page", [], CONFIG)
+      await store.saveCheckpoint(ACTOR, job.id, "a", 1, [])
+      await store.commitJob(ACTOR, job.id, "created", { status: "failed", failureReason: "boom", wastedMetas: [] })
+
+      expect(await store.loadCheckpoints(ACTOR, job.id)).toEqual({ a: 1 })
+      expect(await store.saveCheckpoint(ACTOR, job.id, "b", 2, [])).toBe(true)
+    })
+
+    it("clears them, and a cleared key can be saved again", async () => {
+      const store = await makeStore()
+      const job = await store.createJob(ACTOR, "page", [], CONFIG)
+      await store.saveCheckpoint(ACTOR, job.id, "a", 1, [])
+      await store.clearCheckpoints(ACTOR, job.id)
+
+      expect(await store.loadCheckpoints(ACTOR, job.id)).toEqual({})
+      expect(await store.saveCheckpoint(ACTOR, job.id, "a", 2, [])).toBe(true)
+    })
+
+    it("refuses saves and clears once the job is executed", async () => {
+      const store = await makeStore()
+      const job = await store.createJob(ACTOR, "page", [], CONFIG)
+      await store.commitJob(ACTOR, job.id, "created", { status: "executed", output: 1, metas: [], wastedMetas: [] })
+
+      expect(await store.saveCheckpoint(ACTOR, job.id, "a", 1, [])).toBe(false)
+      await expect(store.clearCheckpoints(ACTOR, job.id)).rejects.toThrow()
+    })
+  })
 })

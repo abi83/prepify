@@ -19,6 +19,9 @@ const actionStore: Store = {
   getJob: async <TOutput>(_actorId: string, jobId: string) => await jobActions.getJob(jobId) as Job<TOutput> | null,
   existingIds: async (_actorId, ids) => new Set(await jobActions.existingIds(ids)),
   commitJob: (_actorId, jobId, fromStatus, outcome) => jobActions.commitJob(jobId, fromStatus, outcome),
+  loadCheckpoints: (_actorId, jobId) => jobActions.loadCheckpoints(jobId),
+  saveCheckpoint: (_actorId, jobId, key, output, metas) => jobActions.saveCheckpoint(jobId, key, output, metas),
+  clearCheckpoints: (_actorId, jobId) => jobActions.clearCheckpoints(jobId),
   supersedeJob: (_actorId, jobId) => jobActions.supersedeJob(jobId),
 }
 
