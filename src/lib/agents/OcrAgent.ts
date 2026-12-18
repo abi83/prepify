@@ -112,7 +112,7 @@ export async function runOcrAgent(
 ): Promise<AgentResult<OcrOutput>> {
   const result = await runAgent({
     name: "ocr",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT,
     userContent: { textContent: USER_PROMPT, images },
     schema: ocrSchema,

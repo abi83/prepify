@@ -62,7 +62,7 @@ describe("runAgent", () => {
   async function run(name: string, sampler: Sampler = noopSampler, userContent: Parameters<typeof runAgent>[0]["userContent"] = { textContent: "hello" }) {
     return runAgent({
       name,
-      promptVersion: "1.0.0",
+      prompt: { version: "1.0.0", text: "system" },
       systemPrompt: "system",
       userContent,
       schema,
@@ -115,7 +115,7 @@ describe("runAgent", () => {
     complete.mockResolvedValue({ content: JSON.stringify({ wrong: "x" }), promptTokens: 1, cachedTokens: 0, completionTokens: 1, temperature: 1, maxTokens: 512 })
 
     const result = runAgent({
-      name: "ocr", promptVersion: "1.0.0", systemPrompt: "system", userContent: { textContent: "hello" }, schema,
+      name: "ocr", prompt: { version: "1.0.0", text: "system" }, systemPrompt: "system", userContent: { textContent: "hello" }, schema,
       signal: new AbortController().signal,
       deps: { llm, logger: infoLogger, sampler: noopSampler, catalog: testCatalog, timeoutMs: TIMEOUT_MS },
     })
@@ -150,7 +150,7 @@ describe("runAgent", () => {
     await run("ocr")
     expect(lastRequest().maxTokens).toBe(DEFAULT_MAX_TOKENS)
 
-    await runAgent({ name: "ocr", promptVersion: "1.0.0", systemPrompt: "system", userContent: { textContent: "hello" }, schema, maxTokens: 4096, signal: new AbortController().signal, deps: { llm, logger, sampler: noopSampler, catalog: testCatalog, timeoutMs: TIMEOUT_MS } })
+    await runAgent({ name: "ocr", prompt: { version: "1.0.0", text: "system" }, systemPrompt: "system", userContent: { textContent: "hello" }, schema, maxTokens: 4096, signal: new AbortController().signal, deps: { llm, logger, sampler: noopSampler, catalog: testCatalog, timeoutMs: TIMEOUT_MS } })
     expect(lastRequest().maxTokens).toBe(4096)
   })
 
@@ -265,6 +265,24 @@ describe("runAgent", () => {
         promptHash: await hashPrompt("system"),
         input: { textContent: "hello", images: [] },
         output: { answer: "ok" },
+      }))
+    })
+
+    it("hashes the declared prompt, not the system prompt with per-run additions", async () => {
+      const record = vi.fn().mockResolvedValue(undefined)
+      await runAgent({
+        name: "SomeAgent",
+        prompt: { version: "1.0.0", text: "system" },
+        systemPrompt: "system\nRespond in de.",
+        userContent: { textContent: "hello" },
+        schema,
+        signal: new AbortController().signal,
+        deps: { llm, logger, sampler: { record }, catalog: testCatalog, timeoutMs: TIMEOUT_MS },
+      })
+      await vi.waitFor(() => expect(record).toHaveBeenCalledOnce())
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({
+        systemPrompt: "system\nRespond in de.",
+        promptHash: await hashPrompt("system"),
       }))
     })
 

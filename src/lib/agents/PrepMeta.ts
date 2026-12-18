@@ -82,7 +82,7 @@ export async function runPrepMeta(
 
   return runAgent({
     name: "PrepMeta",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT + langInstruction,
     userContent: { textContent: `Source text:\n\n${serializePages(pageTexts)}` },
     schema: prepMetaSchema,

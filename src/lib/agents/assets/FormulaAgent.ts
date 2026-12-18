@@ -33,7 +33,7 @@ export async function runFormulaAgent(
 ): Promise<AgentResult<string>> {
   const result = await runAgent({
     name: "FormulaAgent",
-    promptVersion: prompt.version,
+    prompt,
     systemPrompt: SYSTEM_PROMPT,
     userContent: { textContent: `Generate LaTeX for: ${description}` },
     schema: responseSchema,

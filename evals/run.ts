@@ -78,7 +78,7 @@ export async function runExperiment(experiment: Experiment, { source, sink, llm,
     samples.map(sample => async () => {
       const { output } = await runAgent({
         name: `eval:${cell.agent}`,
-        promptVersion: judgePrompt.promptVersion,
+        prompt: evaluator.prompt,
         systemPrompt: evaluator.prompt.text,
         userContent: evaluator.buildJudgeInput(sample),
         schema: verdictSchema,

@@ -5,6 +5,7 @@ import type { AgentMeta, Sampler } from "@/core/sampler"
 
 import { serializeError } from "./logger"
 import { computeCost } from "./pricing"
+import type { Prompt } from "./prompt"
 import { hashPrompt } from "./sampler/promptHash"
 
 export type { AgentMeta }
@@ -35,8 +36,9 @@ export interface AgentInput {
 
 interface RunAgentConfig<T> {
   name: string
-  /** Semver, bumped by hand when the prompt text changes. */
-  promptVersion: string
+  /** The agent's declared prompt: its version and hash identify the prompt, whatever `systemPrompt` is built from it. */
+  prompt: Prompt
+  /** What is sent: `prompt.text` plus any per-run additions (language, rubric). */
   systemPrompt: string
   userContent: AgentInput
   schema: ZodSchema<T>
@@ -100,7 +102,7 @@ async function recordSample<T>(sampler: Sampler, config: RunAgentConfig<T>, prom
     executionId: crypto.randomUUID(),
     agent: config.name,
     systemPrompt: config.systemPrompt,
-    promptVersion: config.promptVersion,
+    promptVersion: config.prompt.version,
     promptHash,
     input: { textContent: config.userContent.textContent, images: config.userContent.images ?? [] },
     output: z.json().parse(output),
@@ -110,11 +112,11 @@ async function recordSample<T>(sampler: Sampler, config: RunAgentConfig<T>, prom
 }
 
 export async function runAgent<T>(config: RunAgentConfig<T>): Promise<AgentResult<T>> {
-  const { name, promptVersion, systemPrompt, userContent, schema, model = "gpt-5-nano", tier = "flex", maxTokens = DEFAULT_MAX_TOKENS, signal, deps } = config
+  const { name, prompt, systemPrompt, userContent, schema, model = "gpt-5-nano", tier = "flex", maxTokens = DEFAULT_MAX_TOKENS, signal, deps } = config
   const { llm, logger, sampler, catalog, timeoutMs } = deps
 
-  const promptHash = await hashPrompt(systemPrompt)
-  const promptIdentity = { promptVersion, promptHash }
+  const promptHash = await hashPrompt(prompt.text)
+  const promptIdentity = { promptVersion: prompt.version, promptHash }
   let lastError: unknown
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
