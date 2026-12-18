@@ -27,7 +27,7 @@ describe("createAssetJobDefinition", () => {
     const result = await definition.run(CTX)
 
     expect(routeAsset).toHaveBeenCalledWith({ needed: true, type: "formula", description: "E=mc^2" }, "gpt-5-nano", "flex", CTX.signal, { ...DEPS, timeoutMs: 1000 })
-    expect(result).toEqual({ output: { type: "formula", blob: "<svg></svg>" }, metas: [ META ], wastedMetas: [] })
+    expect(result).toEqual({ output: { type: "formula", blob: "<svg></svg>" }, metas: [ { ...META, step: "asset" } ], wastedMetas: [] })
   })
 
   it("throws for a question that needs no asset", async () => {

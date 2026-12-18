@@ -1,10 +1,10 @@
 import { mkdir, readFile, readdir, writeFile } from "fs/promises"
 import path from "path"
 
+import type { StepMeta } from "./cost"
 import { applyOutcome, assertCheckpointable, countFailedAttempts, outputsOf, supersede, type StoredCheckpoint } from "./inMemoryStore"
 import type { ExecutionConfig, Job, JobOutcome, JobStatus, QuestionSpec } from "./job"
 import type { Store } from "./ports"
-import type { AgentMeta } from "./sampler"
 
 /** On disk, a job file is the `Job` itself plus its failed-commit count and step checkpoints — the CLI reads the file as a `Job`. */
 type StoredJob = Job & { failedAttempts: number; checkpoints: Record<string, StoredCheckpoint> }
@@ -98,7 +98,7 @@ export function createFileStore(dir: string): Store {
       return outputsOf(stored.checkpoints)
     },
 
-    saveCheckpoint(_actorId: string, jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean> {
+    saveCheckpoint(_actorId: string, jobId: string, key: string, output: unknown, metas: StepMeta[]): Promise<boolean> {
       return exclusive(async () => {
         const stored = await readStored(jobId)
         if (!stored) throw new Error(`Unknown job "${jobId}"`)

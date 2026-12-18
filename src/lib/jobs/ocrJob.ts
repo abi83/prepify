@@ -1,3 +1,4 @@
+import { labeled } from "@/core/cost"
 import type { JobRunResult } from "@/core/job"
 import type { JobDeps } from "@/core/ports"
 import type { AgentImage } from "@/core/ports"
@@ -15,9 +16,9 @@ export function createOcrJobDefinition(images: AgentImage[], deps: JobDeps): Job
     async run(ctx: JobRunContext): Promise<JobRunResult<OcrOutput>> {
       try {
         const { output, meta } = await runOcrAgent(images, ctx.job.config.model, ctx.job.config.tier, ctx.signal, { ...deps, timeoutMs: ctx.job.config.timeoutMs })
-        return { output, metas: [ meta ], wastedMetas: [] }
+        return { output, metas: [ labeled("ocr", meta) ], wastedMetas: [] }
       } catch (e) {
-        if (e instanceof OcrRejectedError) throw new JobRunError([ e.meta ], e.cause)
+        if (e instanceof OcrRejectedError) throw new JobRunError([ labeled("ocr", e.meta) ], e.cause)
         throw e
       }
     },

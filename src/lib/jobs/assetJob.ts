@@ -1,3 +1,4 @@
+import { labeled } from "@/core/cost"
 import type { JobRunResult } from "@/core/job"
 import { activeAssetHint } from "@/core/lib/assetHint"
 import type { JobDeps, QuestionRef } from "@/core/ports"
@@ -15,7 +16,7 @@ export function createAssetJobDefinition(question: QuestionRef, deps: JobDeps): 
       const hint = activeAssetHint(question.content)
       if (!hint) throw new Error(`Question ${question.id} needs no asset`)
       const result = await routeAsset(hint, model, tier, ctx.signal, { ...deps, timeoutMs })
-      return { output: result.output, metas: [ result.meta ], wastedMetas: [] }
+      return { output: result.output, metas: [ labeled("asset", result.meta) ], wastedMetas: [] }
     },
   }
 }

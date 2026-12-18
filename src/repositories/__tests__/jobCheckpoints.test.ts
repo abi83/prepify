@@ -12,7 +12,7 @@ import * as prepRepository from "@/repositories/prepRepository"
 
 const USER = "user-1"
 const CONFIG = { model: "gpt-5-nano", tier: "flex", timeoutMs: 1000, maxRetries: 0 }
-const META = { model: "gpt-5-nano", tier: "flex", temperature: 1, maxTokens: 32_000, promptTokens: 10, cachedTokens: 0, completionTokens: 5, totalTokens: 15, costUsd: 0.001, toolCalls: 0, executionMs: 123 }
+const META = { step: "ocr" as const, model: "gpt-5-nano", tier: "flex", temperature: 1, maxTokens: 32_000, promptTokens: 10, cachedTokens: 0, completionTokens: 5, totalTokens: 15, costUsd: 0.001, toolCalls: 0, executionMs: 123 }
 const store = createPrismaStore()
 
 beforeEach(async () => {

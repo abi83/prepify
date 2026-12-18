@@ -1,3 +1,4 @@
+import { labeled } from "@/core/cost"
 import type { JobRunResult } from "@/core/job"
 import type { JobDeps } from "@/core/ports"
 import type { JobDefinition, JobRunContext } from "@/core/runJob"
@@ -17,7 +18,7 @@ export function createConceptsExtractJobDefinition(page: Page, deps: JobDeps): J
     async run(ctx: JobRunContext): Promise<JobRunResult<PageConcepts>> {
       const { model, tier, timeoutMs } = ctx.job.config
       const { output, meta } = await runConceptExtractor(page, model, tier, page.language, ctx.signal, { ...deps, timeoutMs })
-      return { output, metas: [ meta ], wastedMetas: [] }
+      return { output, metas: [ labeled("extract", meta) ], wastedMetas: [] }
     },
   }
 }

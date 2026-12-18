@@ -1,3 +1,4 @@
+import { labeled } from "@/core/cost"
 import type { JobRunResult } from "@/core/job"
 import { resolveLanguage } from "@/core/lib/language"
 import type { JobDeps } from "@/core/ports"
@@ -21,7 +22,7 @@ export function createConceptsJobDefinition(incoming: StoredConcept[], stored: (
       const { model, tier, timeoutMs } = ctx.job.config
       const { output, meta } = await runConceptMerger(incoming, stored, model, tier, ctx.signal, { ...deps, timeoutMs })
       const added = output.filter(verdict => verdict.duplicateOfId === null).map(({ concept }) => ({ ...concept, language }))
-      return { output: added, metas: [ meta ], wastedMetas: [] }
+      return { output: added, metas: [ labeled("merge", meta) ], wastedMetas: [] }
     },
   }
 }

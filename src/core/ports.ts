@@ -5,9 +5,10 @@ import type { SupportedLanguage } from "@/types/language"
 import type { ModelCatalog } from "@/types/modelCatalog"
 import type { PrepState } from "@/types/prepState"
 
+import type { StepMeta } from "./cost"
 import type { Job, JobOutcome, JobStatus, QuestionSpec } from "./job"
 import type { Logger } from "./logger"
-import type { AgentMeta, Sampler } from "./sampler"
+import type { Sampler } from "./sampler"
 
 /**
  * Job persistence, actor-scoped — every method takes the acting user's id and is responsible
@@ -49,7 +50,7 @@ export interface Store {
    * `false` — and records `metas` as wasted — if the key already has a checkpoint (a concurrent
    * runner won) or the job is already `executed`/`superseded`.
    */
-  saveCheckpoint(actorId: string, jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean>
+  saveCheckpoint(actorId: string, jobId: string, key: string, output: unknown, metas: StepMeta[]): Promise<boolean>
 
   /** Force-retry: drops all of a job's checkpoints; their metas become wasted. Throws on an `executed` or `superseded` job. */
   clearCheckpoints(actorId: string, jobId: string): Promise<void>

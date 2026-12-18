@@ -1,3 +1,4 @@
+import { labeled } from "@/core/cost"
 import type { JobRunResult } from "@/core/job"
 import { resolveLanguage } from "@/core/lib/language"
 import type { JobDeps } from "@/core/ports"
@@ -29,7 +30,7 @@ export function createPrepMetaJobDefinition(pages: Pick<Page, "text" | "language
           grade: output.grade,
           discipline: disciplineToEnum(output.discipline),
         },
-        metas: [ meta ],
+        metas: [ labeled("meta", meta) ],
         wastedMetas: [],
       }
     },

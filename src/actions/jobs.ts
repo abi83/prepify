@@ -1,7 +1,7 @@
 "use server"
 
+import type { StepMeta } from "@/core/cost"
 import type { ExecutionConfig, Job, JobOutcome, JobStatus, QuestionSpec } from "@/core/job"
-import type { AgentMeta } from "@/core/sampler"
 import { requireUserId } from "@/lib/currentUser"
 import * as jobRepository from "@/repositories/jobRepository"
 
@@ -29,7 +29,7 @@ export async function loadCheckpoints(jobId: string): Promise<Record<string, unk
   return store.loadCheckpoints(await requireUserId(), jobId)
 }
 
-export async function saveCheckpoint(jobId: string, key: string, output: unknown, metas: AgentMeta[]): Promise<boolean> {
+export async function saveCheckpoint(jobId: string, key: string, output: unknown, metas: StepMeta[]): Promise<boolean> {
   return store.saveCheckpoint(await requireUserId(), jobId, key, output, metas)
 }
 

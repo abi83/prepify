@@ -3,7 +3,7 @@
  * `src/core/` — this module must stay usable from a browser worker, a server, or a CLI.
  */
 
-import type { AgentMeta } from "./sampler"
+import type { StepMeta } from "./cost"
 
 /** Failed commits after which a `failed` job stops being resumed automatically. Every failure stays retriable: an explicit retry resets the count. */
 export const MAX_JOB_ATTEMPTS = 3
@@ -42,7 +42,7 @@ export type Job<TOutput = unknown> =
 /** What a completed step yields: its JSON-serializable output and the LLM calls behind it. */
 export interface StepResult<TOutput> {
   output: TOutput
-  metas: AgentMeta[]
+  metas: StepMeta[]
 }
 
 /** What a job's `run` returns: its output plus the LLM calls behind it. `wastedMetas` are
@@ -50,12 +50,12 @@ export interface StepResult<TOutput> {
  *  persisted with their checkpoint and must not be repeated here. */
 export interface JobRunResult<TOutput> {
   output: TOutput
-  metas: AgentMeta[]
-  wastedMetas: AgentMeta[]
+  metas: StepMeta[]
+  wastedMetas: StepMeta[]
 }
 
 /** The result `runJob` commits to the `Store` once a job finishes running; the `Store`
  *  persists the output's domain rows and the metas together with the status change. */
 export type JobOutcome<TOutput> =
-  | { status: "executed"; output: TOutput; metas: AgentMeta[]; wastedMetas: AgentMeta[] }
-  | { status: "failed"; failureReason: string; wastedMetas: AgentMeta[] }
+  | { status: "executed"; output: TOutput; metas: StepMeta[]; wastedMetas: StepMeta[] }
+  | { status: "failed"; failureReason: string; wastedMetas: StepMeta[] }
