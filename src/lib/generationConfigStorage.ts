@@ -2,8 +2,12 @@ import { parseGenerationConfig, type GenerationConfig } from "@/core/lib/generat
 
 const STORAGE_KEY = "prepify_gen_config"
 
+export function getGenerationConfigRaw(): string | null {
+  return localStorage.getItem(STORAGE_KEY)
+}
+
 export function getGenerationConfig(): GenerationConfig {
-  return parseGenerationConfig(localStorage.getItem(STORAGE_KEY))
+  return parseGenerationConfig(getGenerationConfigRaw())
 }
 
 export function setGenerationConfig(config: GenerationConfig): void {

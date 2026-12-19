@@ -1,7 +1,7 @@
 "use client"
 
 import { useRouter, useSearchParams } from "next/navigation"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useSyncExternalStore } from "react"
 
 import { getTotalCost, getTotalTokens } from "@/actions/preps"
 import { ExecutionModeSelect } from "@/components/ExecutionModeSelect"
@@ -25,7 +25,15 @@ import type { QuizType } from "@/types/questions"
 
 type TestState = "idle" | "testing" | "ok" | "invalid_key" | "error"
 
+const subscribe = () => () => {}
+
+/** Settings seed editable state from localStorage, so the form mounts only once on the client. */
 export default function SettingsPage({ catalog }: { catalog: ModelCatalog }) {
+  const isClient = useSyncExternalStore(subscribe, () => true, () => false)
+  return isClient ? <SettingsForm catalog={catalog} /> : null
+}
+
+function SettingsForm({ catalog }: { catalog: ModelCatalog }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const returnTo = searchParams.get("returnTo") ?? "/preps"

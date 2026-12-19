@@ -16,15 +16,14 @@ import { RunSettingsHint } from "@/components/RunSettingsHint"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import type { GenerationConfig } from "@/core/lib/generationConfig"
 import type { PlanTarget } from "@/core/lib/planner"
 import { getApiKey } from "@/lib/apiKey"
 import { getExecutionMode, isExecutionModeSet } from "@/lib/executionMode"
-import { getGenerationConfig } from "@/lib/generationConfigStorage"
 import { runGeneration as runJobGeneration, type GenerationProgress } from "@/lib/jobs/client/clientExecution"
 import { requestServerRun } from "@/lib/jobs/client/serverRunClient"
 import { consoleLogger } from "@/lib/logger"
 import { clientSampler } from "@/lib/sampler/clientSampler"
+import { useGenerationConfig } from "@/lib/useGenerationConfig"
 import type { PrepProgress } from "@/repositories/prepStateRepository"
 
 import { type GenPhase, rowsFromProgress, rowsFromSummary, ChecklistRow } from "./GenerationChecklist"
@@ -60,7 +59,7 @@ export default function GenerationPanel({
   const { data: session } = useSession()
   const [ genPhase, setGenPhase ] = useState<GenPhase>("idle")
   const [ progress, setProgress ] = useState<GenerationProgress | null>(null)
-  const [ localConfig, setLocalConfig ] = useState<GenerationConfig>(() => getGenerationConfig())
+  const [ localConfig, setLocalConfig ] = useGenerationConfig()
   const [ genMs, setGenMs ] = useState(0)
   const [ totalTokens, setTotalTokens ] = useState(0)
   const [ addCount, setAddCount ] = useState(5)
