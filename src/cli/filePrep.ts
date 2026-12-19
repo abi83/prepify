@@ -22,7 +22,7 @@ export interface FilePrep {
   readStoredJobs: () => Promise<Stored[]>
 }
 
-const isUnfinished = (job: Job) => job.status !== "executed" && job.status !== "superseded"
+const isUnfinished = (job: Job) => job.status !== "executed"
 
 /**
  * A prep on disk: images under `<dir>/images`, jobs (via `createFileStore`) under `<dir>/jobs`.

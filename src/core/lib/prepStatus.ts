@@ -11,9 +11,8 @@ export interface StatusJob {
   attempts: number
 }
 
-/** A prep's status from its jobs; `superseded` ones don't count. Mirrored by the backfill in the `prep_status` migration. */
-export function derivePrepStatus(allJobs: StatusJob[], maxAttempts: number): PrepStatus {
-  const jobs = allJobs.filter(job => job.status !== "superseded")
+/** A prep's status from its jobs. Mirrored by the backfill in the `prep_status` migration. */
+export function derivePrepStatus(jobs: StatusJob[], maxAttempts: number): PrepStatus {
   if (jobs.length === 0) return "draft"
   const isTerminal = (job: StatusJob) => job.status === "failed" && job.attempts >= maxAttempts
 

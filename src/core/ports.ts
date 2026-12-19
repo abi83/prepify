@@ -48,15 +48,12 @@ export interface Store {
   /**
    * Persists a completed step's `output` and its `metas` (billed, not wasted). Conditional: returns
    * `false` — and records `metas` as wasted — if the key already has a checkpoint (a concurrent
-   * runner won) or the job is already `executed`/`superseded`.
+   * runner won) or the job is already `executed`.
    */
   saveCheckpoint(actorId: string, jobId: string, key: string, output: unknown, metas: StepMeta[]): Promise<boolean>
 
-  /** Force-retry: drops all of a job's checkpoints; their metas become wasted. Throws on an `executed` or `superseded` job. */
+  /** Force-retry: drops all of a job's checkpoints; their metas become wasted. Throws on an `executed` job. */
   clearCheckpoints(actorId: string, jobId: string): Promise<void>
-
-  /** Moves a `failed` job to `superseded`: the run replaced it with a new task, so it no longer counts toward the prep. Throws if the job isn't `failed`. */
-  supersedeJob(actorId: string, jobId: string): Promise<void>
 }
 
 export interface AgentImage {

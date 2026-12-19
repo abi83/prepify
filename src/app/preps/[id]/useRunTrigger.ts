@@ -16,7 +16,7 @@ export interface RunRequest {
   /** Runs before a server run is requested. */
   beforeServerRun: () => Promise<void>
   /** The browser-mode run; throws to report a failure. */
-  runInBrowser: (run: { actorId: string; keyConfig: ApiKeyConfig }) => Promise<void>
+  runInBrowser: (run: { actorId: string; keyConfig: ApiKeyConfig }) => Promise<unknown>
 }
 
 /** A run that resumes the prep's unfinished jobs with the user's current generation settings. */

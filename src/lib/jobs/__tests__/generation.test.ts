@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createInMemoryStore } from "@/core/inMemoryStore"
 import type { ExecutionConfig, Job } from "@/core/job"
 import type { Llm } from "@/core/ports"
+import { MAX_QUESTION_ROUNDS } from "@/lib/jobs/execution"
 import { DEFAULT_CONCURRENCY, DEFAULT_JOB_SETTINGS, planJobs, runGeneration, runJobs, runPages, untracked, type GenerationParams, type RunnerPorts, type RunSelection } from "@/lib/jobs/generation"
 import { testCatalog } from "@/test/modelCatalog"
 import type { PrepState } from "@/types/prepState"
@@ -92,18 +93,30 @@ describe("generation with swapped roots", () => {
     expect(createJob).not.toHaveBeenCalled()
   })
 
-  it("replaces a resumed question job that fails again, superseding it", async () => {
+  it("retries a resumed question job that fails again in place", async () => {
     const planned: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 0, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {} }
     const ports = root({ complete: () => { throw new Error("unused") } }, planned)
     const unfinished = await ports.store.createJob("u1", "question", [ "c1" ], CONFIG, { questionType: "flashcard", difficulty: "easy" })
     const createJob = vi.spyOn(ports.store, "createJob")
     h.questionFailures = 1
 
-    await runGeneration({ ...ports, listUnfinishedJobs: async () => [ unfinished ] }, { ...params(), target: { ...TARGET, questionCount: 10 } })
+    const summary = await runGeneration({ ...ports, listUnfinishedJobs: async () => [ unfinished ] }, { ...params(), target: { ...TARGET, questionCount: 10 } })
 
-    expect(await ports.store.getJob("u1", unfinished.id)).toMatchObject({ status: "superseded", failureReason: expect.stringContaining("rejected") })
-    expect(createJob).toHaveBeenCalledTimes(1)
-    expect(createJob).toHaveBeenCalledWith("u1", "question", [ "c1" ], expect.anything(), { questionType: "flashcard", difficulty: "easy" })
+    expect(await ports.store.getJob("u1", unfinished.id)).toMatchObject({ status: "executed" })
+    expect(summary.failed).toEqual([])
+    expect(createJob).not.toHaveBeenCalled()
+  })
+
+  it("reports a resumed question job still failing after its last round", async () => {
+    const planned: PrepState = { images: [ { id: "i1", processed: true } ], concepts: [ concept ], questionCount: 0, questionJobCount: 1, unfinishedJobCount: 0, conceptUsage: {} }
+    const ports = root({ complete: () => { throw new Error("unused") } }, planned)
+    const unfinished = await ports.store.createJob("u1", "question", [ "c1" ], CONFIG, { questionType: "flashcard", difficulty: "easy" })
+    h.questionFailures = MAX_QUESTION_ROUNDS
+
+    const summary = await runGeneration({ ...ports, listUnfinishedJobs: async () => [ unfinished ] }, { ...params(), target: { ...TARGET, questionCount: 10 } })
+
+    expect(await ports.store.getJob("u1", unfinished.id)).toMatchObject({ status: "failed", failureReason: expect.stringContaining("rejected") })
+    expect(summary.failed).toEqual([ { jobId: unfinished.id, reason: expect.stringContaining("rejected") } ])
   })
 })
 
@@ -126,7 +139,7 @@ describe("plan/run split", () => {
     }
     ports.listUnfinishedJobs = async () => {
       const jobs = await Promise.all(created.map(job => ports.store.getJob("u1", job.id)))
-      return jobs.filter((job): job is Job => job !== null && job.status !== "executed" && job.status !== "superseded")
+      return jobs.filter((job): job is Job => job !== null && job.status !== "executed")
     }
     return ports
   }

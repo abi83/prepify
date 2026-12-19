@@ -22,7 +22,6 @@ const actionStore: Store = {
   loadCheckpoints: (_actorId, jobId) => jobActions.loadCheckpoints(jobId),
   saveCheckpoint: (_actorId, jobId, key, output, metas) => jobActions.saveCheckpoint(jobId, key, output, metas),
   clearCheckpoints: (_actorId, jobId) => jobActions.clearCheckpoints(jobId),
-  supersedeJob: (_actorId, jobId) => jobActions.supersedeJob(jobId),
 }
 
 export interface GenerationParams extends Omit<generation.GenerationParams, "config" | "concurrency"> {
@@ -55,6 +54,6 @@ export async function runPages(options: GenerationParams): Promise<void> {
   return generation.runPages(await browserPorts(options), runnerOptions(options))
 }
 
-export async function runGeneration(options: GenerationParams): Promise<void> {
+export async function runGeneration(options: GenerationParams): Promise<generation.GenerationSummary> {
   return generation.runGeneration(await browserPorts(options), runnerOptions(options))
 }

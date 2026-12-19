@@ -89,7 +89,8 @@ async function conceptMix(input: QuestionJobInput, ctx: JobRunContext): Promise<
   return conceptIds
 }
 
-function redrawMix(input: QuestionJobInput, failed: string[]): string[] {
+/** The mix a retried job draws: as many concepts as the failed one, drawn from outside it while enough other concepts exist. */
+export function redrawMix(input: QuestionJobInput, failed: string[]): string[] {
   const avoid = new Set(failed.map(id => conceptById(input, id).name))
   const usage = new Map(input.concepts.map(concept => [ concept.name, input.usage[concept.id] ?? 0 ]))
   const idByName = new Map(input.concepts.map(concept => [ concept.name, concept.id ]))

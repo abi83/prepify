@@ -23,7 +23,7 @@ import { createInMemoryStore } from "@/core/inMemoryStore"
 import type { ExecutionConfig } from "@/core/job"
 import type { Llm, ProgressSink } from "@/core/ports"
 import { runJob } from "@/core/runJob"
-import { createQuestionJobDefinition, type QuestionJobInput } from "@/lib/jobs/questionJob"
+import { createQuestionJobDefinition, redrawMix, type QuestionJobInput } from "@/lib/jobs/questionJob"
 import { consoleLogger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { noopSampler } from "@/lib/sampler/noopSampler"
@@ -256,5 +256,22 @@ describe("question job steps", () => {
 
     expect(retried).toMatchObject({ status: "executed", output: { conceptIds: expect.arrayContaining([ "c" ]) } })
     expect(retried.committed && retried.status === "executed" && retried.output.conceptIds).toHaveLength(2)
+  })
+})
+
+describe("redrawMix", () => {
+  const concepts = [ "a", "b", "c", "d" ].map(id => ({ ...CONCEPT, id, name: `Concept ${id}`, language: "en" as const }))
+  const input: QuestionJobInput = { concepts, usage: {} }
+
+  it("keeps the failed mix's size and draws only concepts outside it", () => {
+    for (let i = 0; i < 20; i++) {
+      const mix = redrawMix(input, [ "a", "b" ])
+      expect(mix).toHaveLength(2)
+      expect(new Set(mix)).toEqual(new Set([ "c", "d" ]))
+    }
+  })
+
+  it("falls back to the failed concepts only when no other exists", () => {
+    expect(redrawMix({ concepts: concepts.slice(0, 1), usage: {} }, [ "a" ])).toEqual([ "a" ])
   })
 })

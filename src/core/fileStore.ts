@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, writeFile } from "fs/promises"
 import path from "path"
 
 import type { StepMeta } from "./cost"
-import { applyOutcome, assertCheckpointable, countFailedAttempts, outputsOf, supersede, type StoredCheckpoint } from "./inMemoryStore"
+import { applyOutcome, assertCheckpointable, countFailedAttempts, outputsOf, type StoredCheckpoint } from "./inMemoryStore"
 import type { ExecutionConfig, Job, JobOutcome, JobStatus, QuestionSpec } from "./job"
 import type { Store } from "./ports"
 
@@ -127,7 +127,7 @@ export function createFileStore(dir: string): Store {
         const stored = await readStored(jobId)
         if (!stored) throw new Error(`Unknown job "${jobId}"`)
         const { status } = stored.job
-        if (key in stored.checkpoints || status === "executed" || status === "superseded") {
+        if (key in stored.checkpoints || status === "executed") {
           await write({ ...stored, wastedMetas: [ ...stored.wastedMetas, ...metas ] })
           return false
         }
@@ -143,14 +143,6 @@ export function createFileStore(dir: string): Store {
         assertCheckpointable(stored.job)
         const dropped = Object.values(stored.checkpoints).flatMap(checkpoint => checkpoint.metas)
         await write({ ...stored, checkpoints: {}, wastedMetas: [ ...stored.wastedMetas, ...dropped ] })
-      })
-    },
-
-    supersedeJob(_actorId: string, jobId: string): Promise<void> {
-      return exclusive(async () => {
-        const stored = await readStored(jobId)
-        if (!stored) throw new Error(`Unknown job "${jobId}"`)
-        await write({ ...stored, job: supersede(stored.job) })
       })
     },
   }

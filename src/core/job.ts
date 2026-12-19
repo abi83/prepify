@@ -8,7 +8,7 @@ import type { StepMeta } from "./cost"
 /** Failed commits after which a `failed` job stops being resumed automatically. Every failure stays retriable: an explicit retry resets the count. */
 export const MAX_JOB_ATTEMPTS = 3
 
-export type JobStatus = "created" | "running" | "interrupted" | "executed" | "failed" | "superseded"
+export type JobStatus = "created" | "running" | "interrupted" | "executed" | "failed"
 
 /** Statuses of a job with no outcome yet. `running` has a live runner; `interrupted` lost it. */
 export type PendingJobStatus = "created" | "running" | "interrupted"
@@ -30,15 +30,13 @@ export interface QuestionSpec {
   difficulty: string
 }
 
-/** `created`, `interrupted` and `failed` are re-executable; `running` belongs to a live runner; `executed` and `superseded` (a failed job the run replaced with a new task) are terminal.
- *  A discriminated union so only `executed` carries `output` and `failed` and `superseded` carry
+/** `created`, `interrupted` and `failed` are re-executable; `running` belongs to a live runner; `executed` is terminal.
+ *  A discriminated union so only `executed` carries `output` and only `failed` carries
  *  `failureReason` — no reachable state where either is present on the wrong status. */
 export type Job<TOutput = unknown> =
   | { id: string; type: string; status: PendingJobStatus; inputIds: string[]; config: ExecutionConfig; question: QuestionSpec | null; output: null; failureReason: null }
   | { id: string; type: string; status: "executed"; inputIds: string[]; config: ExecutionConfig; question: QuestionSpec | null; output: TOutput; failureReason: null }
   | { id: string; type: string; status: "failed"; inputIds: string[]; config: ExecutionConfig; question: QuestionSpec | null; output: null; failureReason: string; terminal: boolean }
-  | { id: string; type: string; status: "superseded"; inputIds: string[]; config: ExecutionConfig; question: QuestionSpec | null; output: null; failureReason: string }
-
 /** What a completed step yields: its JSON-serializable output and the LLM calls behind it. */
 export interface StepResult<TOutput> {
   output: TOutput
