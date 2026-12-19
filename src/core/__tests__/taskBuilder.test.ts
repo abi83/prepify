@@ -151,9 +151,12 @@ describe("drawConceptMix", () => {
     }
   })
 
-  it("falls back to all concepts when too few others remain", () => {
-    const mix = drawConceptMix(concepts(3), 2, new Set([ "Concept 0", "Concept 1" ]), new Map())
-    expect(new Set(mix.map(c => c.name)).size).toBe(2)
+  it("takes every concept outside the avoided mix, then fills from it, when too few others remain", () => {
+    for (let run = 0; run < 30; run++) {
+      const names = drawConceptMix(concepts(3), 2, new Set([ "Concept 0", "Concept 1" ]), new Map()).map(c => c.name)
+      expect(new Set(names).size).toBe(2)
+      expect(names).toContain("Concept 2")
+    }
   })
 
   it("throws when the mix is larger than the concept pool", () => {

@@ -92,15 +92,20 @@ export function weightedPick(concepts: Concept[], exclude?: Set<string>, usage?:
 }
 
 /**
- * A fresh mix of `size` distinct concepts for a retried question, weighted like `buildQuestionTasks`
- * but avoiding the `avoid`ed (failed) mix whenever enough other concepts exist.
+ * A fresh mix of `size` distinct concepts for a retried question, weighted like `buildQuestionTasks`.
+ * Draws from outside the `avoid`ed (failed) mix first; only when those run out does it reuse avoided concepts,
+ * so the result differs from the failed mix whenever any other concept exists.
  */
 export function drawConceptMix(concepts: Concept[], size: number, avoid: Set<string>, usage: Map<string, number>): Concept[] {
+  if (concepts.length < size) throw new Error(`Cannot draw ${size} concepts from ${concepts.length}`)
   const fresh = concepts.filter(concept => !avoid.has(concept.name))
-  const pool = fresh.length >= size ? fresh : concepts
-  if (pool.length < size) throw new Error(`Cannot draw ${size} concepts from ${pool.length}`)
+  const stale = concepts.filter(concept => avoid.has(concept.name))
   const mix: Concept[] = []
-  for (let i = 0; i < size; i++) mix.push(weightedPick(pool, new Set(mix.map(concept => concept.name)), usage))
+  for (let i = 0; i < size; i++) {
+    const picked = new Set(mix.map(concept => concept.name))
+    const pool = fresh.length > picked.size ? fresh : stale
+    mix.push(weightedPick(pool, picked, usage))
+  }
   return mix
 }
 
