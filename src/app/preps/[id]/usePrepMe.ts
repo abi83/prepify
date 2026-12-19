@@ -3,11 +3,10 @@ import { useRef, useState } from "react"
 import { listMyPrepImages } from "@/actions/prepImages"
 import { updatePrep } from "@/actions/preps"
 import { BYOK_TEXT_HARD_LIMIT } from "@/core/lib/config"
-import type { GenerationConfig } from "@/core/lib/generationConfig"
-import { getGenerationConfig } from "@/lib/generationConfigStorage"
 import { runPages } from "@/lib/jobs/client/clientExecution"
 import { consoleLogger } from "@/lib/logger"
 import { clientSampler } from "@/lib/sampler/clientSampler"
+import { useGenerationConfig } from "@/lib/useGenerationConfig"
 import { ocrResultSchema } from "@/types/prep"
 
 import { useRunTrigger, type RunRequest } from "./useRunTrigger"
@@ -21,7 +20,7 @@ export function usePrepMe(prepId: string, imageCount: number, onServerRunStarted
   const [ phase, setPhase ] = useState<Phase | null>(null)
   const [ ocrProgress, setOcrProgress ] = useState({ done: 0, total: 0 })
   const [ errorMsg, setErrorMsg ] = useState("")
-  const [ config, setConfig ] = useState<GenerationConfig>(() => getGenerationConfig())
+  const [ config, setConfig ] = useGenerationConfig()
 
   const trigger = useRunTrigger(prepId, {
     onError: message => {
