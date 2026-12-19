@@ -31,7 +31,6 @@ import { type GenPhase, rowsFromProgress, rowsFromSummary, ChecklistRow } from "
 
 interface Props {
   prepId: string
-  prepTitle: string
   progress: PrepProgress | null
   refreshProgress: () => Promise<void>
   expectRun: () => void
@@ -50,7 +49,6 @@ function countLabel(questions: number, flashcards: number): string {
 
 export default function GenerationPanel({
   prepId,
-  prepTitle,
   progress: prepProgress,
   refreshProgress,
   expectRun,
@@ -233,7 +231,7 @@ export default function GenerationPanel({
 
   const checklistRows = isRunning
     ? rowsFromProgress(progress)
-    : hasPartialRun ? rowsFromSummary(prepProgress, prepTitle) : null
+    : hasPartialRun ? rowsFromSummary(prepProgress) : null
 
   return (
     <>

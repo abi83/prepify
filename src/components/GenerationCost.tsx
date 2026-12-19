@@ -9,7 +9,8 @@ export function sumCalls(calls: GenerationCall[], field: "promptTokens" | "compl
 /** Total tokens (in + out) and cost of `generations`, wasted calls included. */
 export function totalsOf(generations: JobGeneration[]) {
   const calls = generations.flatMap(g => g.calls)
-  return { promptTokens: sumCalls(calls, "promptTokens"), completionTokens: sumCalls(calls, "completionTokens"), costUsd: sumCalls(calls, "costUsd") }
+  const wastedUsd = sumCalls(calls.filter(call => call.wasted), "costUsd")
+  return { promptTokens: sumCalls(calls, "promptTokens"), completionTokens: sumCalls(calls, "completionTokens"), costUsd: sumCalls(calls, "costUsd"), wastedUsd }
 }
 
 export function formatTokens(tokens: number): string {
@@ -34,6 +35,13 @@ export function generatedAtOf(generation: JobGeneration): Date {
 
 function summaryOf(generation: JobGeneration, label?: string): string {
   return `${label ? `${label}: ` : ""}${generation.model} · ${formatCost(sumCalls(generation.calls, "costUsd"))}`
+}
+
+/** The share of a job's cost billed for discarded calls; renders nothing when there is none. */
+export function WastedCost({ generation }: { generation: JobGeneration }) {
+  const { wastedUsd } = totalsOf([ generation ])
+  if (wastedUsd === 0) return null
+  return <span className="block text-xs text-warning">{formatCost(wastedUsd)} wasted</span>
 }
 
 /** One job's `model · cost`, no details. */

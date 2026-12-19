@@ -10,7 +10,7 @@ import { generationOf, toFlashcardQuestions, toFlashcards, toStudyQuestions } fr
 import { describeOcrError } from "@/lib/ocrRejection"
 import { useUrlParams } from "@/lib/urlState"
 import { useSyncedState } from "@/lib/useSyncedState"
-import type { JobGeneration, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
+import type { JobGeneration, JobGenerationDetail, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
 import { parsePrepTab, ocrResultSchema } from "@/types/prep"
 
 import DeletePrepDialog from "./DeletePrepDialog"
@@ -51,7 +51,7 @@ interface Props {
   costUsd: number
   concepts: StatedConcept[]
   images: PrepImage[]
-  generations: Record<string, JobGeneration>
+  generations: Record<string, JobGenerationDetail>
   /** Wasted OCR calls by rejected image id. */
 }
 

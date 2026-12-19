@@ -4,7 +4,7 @@ import { currentUserId, requireUserId } from "@/lib/currentUser"
 import { ForbiddenError } from "@/repositories/errors"
 import * as prepRepository from "@/repositories/prepRepository"
 import * as prepStateRepository from "@/repositories/prepStateRepository"
-import type { GeneratedPrepState, JobGeneration, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
+import type { GeneratedPrepState, JobGenerationDetail, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
 
 async function assertOwnsPrep(prepId: string): Promise<void> {
   const userId = await requireUserId()
@@ -23,7 +23,7 @@ export async function listConcepts(prepId: string): Promise<StatedConcept[]> {
 }
 
 /** Readable by the owner and, for a shared prep, anonymous visitors. */
-export async function listJobGenerations(prepId: string): Promise<Record<string, JobGeneration>> {
+export async function listJobGenerations(prepId: string): Promise<Record<string, JobGenerationDetail>> {
   return prepStateRepository.listJobGenerations(await currentUserId(), prepId)
 }
 

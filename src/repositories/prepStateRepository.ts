@@ -1,5 +1,6 @@
 import type { JobStatus } from "@prisma/client"
 
+import { jobSteps, type JobStep } from "@/core/lib/jobSteps"
 import { countConceptUsage } from "@/core/lib/planner"
 import { prisma } from "@/lib/prisma"
 import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE } from "@/types/jobTypes"
@@ -10,6 +11,7 @@ import { getPrep } from "./prepRepository"
 
 /** One LLM call of the job that produced a concept. A `wasted` call was billed but discarded. */
 export interface GenerationCall {
+  step: string
   promptTokens: number
   cachedTokens: number
   completionTokens: number
@@ -30,6 +32,11 @@ export interface JobGeneration {
   model: string
   tier: string
   calls: GenerationCall[]
+}
+
+/** A job with its checkpointed steps: progress and cost per step. */
+export interface JobGenerationDetail extends JobGeneration {
+  steps: JobStep[]
 }
 
 export type StatedConcept = PrepState["concepts"][number] & { createdAt: Date; generation: JobGeneration }
@@ -58,7 +65,7 @@ export async function listConcepts(userId: string | null, prepId: string): Promi
 }
 
 /** Job generations of a prep readable by `userId` (null: anonymous visitor). Throws NotFoundError/ForbiddenError otherwise. */
-export async function listJobGenerations(userId: string | null, prepId: string): Promise<Record<string, JobGeneration>> {
+export async function listJobGenerations(userId: string | null, prepId: string): Promise<Record<string, JobGenerationDetail>> {
   await getPrep(userId, prepId)
   return loadJobGenerations(prepId)
 }
@@ -85,7 +92,7 @@ export async function loadPrepState(prepId: string): Promise<GeneratedPrepState>
 }
 
 function toJobGeneration(job: { id: string; type: string; status: JobStatus; failureReason: string | null; updatedAt: Date; model: string; tier: string }, subject: string, metas: GenerationCall[]): JobGeneration {
-  const calls = metas.map(({ promptTokens, cachedTokens, completionTokens, costUsd, executionMs, wasted, generatedAt }) => ({ promptTokens, cachedTokens, completionTokens, costUsd, executionMs, wasted, generatedAt }))
+  const calls = metas.map(({ step, promptTokens, cachedTokens, completionTokens, costUsd, executionMs, wasted, generatedAt }) => ({ step, promptTokens, cachedTokens, completionTokens, costUsd, executionMs, wasted, generatedAt }))
   return { jobId: job.id, type: job.type, status: job.status, failureReason: job.failureReason, updatedAt: job.updatedAt, subject, model: job.model, tier: job.tier, calls }
 }
 
@@ -125,15 +132,19 @@ function subjectOf(job: SubjectJob, pageNumbers: Map<string, number>): string {
 }
 
 /** Every job of the prep, keyed by job id. No ownership check — callers resolve the prep first. */
-export async function loadJobGenerations(prepId: string): Promise<Record<string, JobGeneration>> {
+export async function loadJobGenerations(prepId: string): Promise<Record<string, JobGenerationDetail>> {
   const [ jobs, pageNumbers ] = await Promise.all([
     prisma.job.findMany({
       where: { prepId },
-      include: { generationMetas: true, inputs: { select: { entityId: true } }, concepts: { select: { name: true } } },
+      include: { generationMetas: true, checkpoints: { select: { key: true } }, inputs: { select: { entityId: true } }, concepts: { select: { name: true } } },
     }),
     loadPageNumbers(prepId),
   ])
-  return Object.fromEntries(jobs.map(job => [ job.id, toJobGeneration(job, subjectOf(job, pageNumbers), job.generationMetas) ]))
+  return Object.fromEntries(jobs.map(job => {
+    const generation = toJobGeneration(job, subjectOf(job, pageNumbers), job.generationMetas)
+    const steps = jobSteps({ type: job.type, status: job.status, inputCount: job.inputs.length, checkpointKeys: job.checkpoints.map(c => c.key), calls: generation.calls })
+    return [ job.id, { ...generation, steps } ]
+  }))
 }
 
 export type RunState ="idle" | "running" | "interrupted"

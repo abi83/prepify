@@ -60,7 +60,6 @@ function PanelWithProgress({ serverProgress, hasQuestions }: { serverProgress: P
   return (
     <GenerationPanel
       prepId="prep-1"
-      prepTitle="Prep #1"
       progress={live}
       refreshProgress={refresh}
       expectRun={expectRun}
@@ -173,14 +172,14 @@ describe("GenerationPanel execution mode", () => {
 })
 
 describe("GenerationPanel progress from the DB", () => {
-  it("shows OCR progress while a server run is still recognising pages", () => {
+  it("shows page progress while a server run is still reading pages", () => {
     renderPanel(progress({ runState: "running", totalPages: 3, ocrPages: 1 }))
 
-    expect(screen.getByText("Recognise pages")).toBeInTheDocument()
-    expect(screen.getByText("(1/3)")).toBeInTheDocument()
+    expect(screen.getByText("Read pages, extract concepts, name the prep")).toBeInTheDocument()
+    expect(screen.getByText("(1/3 pages)")).toBeInTheDocument()
   })
 
-  it("reports rejected pages in the OCR row", () => {
+  it("reports rejected pages in the page job row", () => {
     renderPanel(progress({ runState: "running", totalPages: 4, ocrPages: 1, rejectedPages: 3 }))
 
     expect(screen.getByText("3 unreadable")).toBeInTheDocument()
