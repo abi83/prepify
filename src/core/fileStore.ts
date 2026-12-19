@@ -6,10 +6,34 @@ import { applyOutcome, assertCheckpointable, countFailedAttempts, outputsOf, sup
 import type { ExecutionConfig, Job, JobOutcome, JobStatus, QuestionSpec } from "./job"
 import type { Store } from "./ports"
 
-/** On disk, a job file is the `Job` itself plus its failed-commit count and step checkpoints — the CLI reads the file as a `Job`. */
-type StoredJob = Job & { failedAttempts: number; checkpoints: Record<string, StoredCheckpoint> }
+/** On disk, a job file is the `Job` itself plus its failed-commit count, step checkpoints and billed calls — the CLI reads the file as a `Job`. */
+type StoredJob = Job & Omit<Stored, "job">
 
-type Stored = { job: Job; failedAttempts: number; checkpoints: Record<string, StoredCheckpoint> }
+/** A job with its bookkeeping. `metas` are the final outcome's calls; `wastedMetas` are discarded calls, including cleared and raced checkpoints. */
+export interface Stored {
+  job: Job
+  failedAttempts: number
+  checkpoints: Record<string, StoredCheckpoint>
+  metas: StepMeta[]
+  wastedMetas: StepMeta[]
+}
+
+/** Every job file under `dir`, oldest first; empty when the directory doesn't exist. */
+export async function readStoredJobs(dir: string): Promise<Stored[]> {
+  const names = await readdir(dir).catch(err => {
+    if (err.code === "ENOENT") return []
+    throw err
+  })
+  const stored = await Promise.all(names.map(async name => parseStored(await readFile(path.join(dir, name), "utf-8"))))
+  return stored.sort((a, b) => jobNumber(a.job) - jobNumber(b.job))
+}
+
+const jobNumber = (job: Job) => Number(job.id.replace(/^job-/, ""))
+
+function parseStored(text: string): Stored {
+  const { failedAttempts, checkpoints, metas, wastedMetas, ...job } = JSON.parse(text) as StoredJob
+  return { job: job as Job, failedAttempts, checkpoints, metas: metas ?? [], wastedMetas: wastedMetas ?? [] }
+}
 
 /**
  * JSON-on-disk `Store`, one file per job under `dir`. Same semantics as `createInMemoryStore`
@@ -29,8 +53,7 @@ export function createFileStore(dir: string): Store {
 
   async function readStored(jobId: string): Promise<Stored | null> {
     try {
-      const { failedAttempts, checkpoints, ...job } = JSON.parse(await readFile(fileOf(jobId), "utf-8")) as StoredJob
-      return { job: job as Job, failedAttempts, checkpoints }
+      return parseStored(await readFile(fileOf(jobId), "utf-8"))
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null
       throw err
@@ -41,9 +64,9 @@ export function createFileStore(dir: string): Store {
     return (await readStored(jobId))?.job ?? null
   }
 
-  async function write({ job, failedAttempts, checkpoints }: Stored): Promise<void> {
+  async function write({ job, ...bookkeeping }: Stored): Promise<void> {
     await mkdir(dir, { recursive: true })
-    await writeFile(fileOf(job.id), JSON.stringify({ ...job, failedAttempts, checkpoints } satisfies StoredJob))
+    await writeFile(fileOf(job.id), JSON.stringify({ ...job, ...bookkeeping } satisfies StoredJob))
   }
 
   async function nextId(): Promise<string> {
@@ -68,7 +91,7 @@ export function createFileStore(dir: string): Store {
           output: null,
           failureReason: null,
         }
-        await write({ job, failedAttempts: 0, checkpoints: {} })
+        await write({ job, failedAttempts: 0, checkpoints: {}, metas: [], wastedMetas: [] })
         return job
       })
     },
@@ -87,7 +110,8 @@ export function createFileStore(dir: string): Store {
         const stored = await readStored(jobId)
         if (!stored || stored.job.status !== fromStatus) return false
         const failedAttempts = countFailedAttempts(stored.failedAttempts, outcome)
-        await write({ ...stored, job: applyOutcome(stored.job, outcome, failedAttempts), failedAttempts })
+        const metas = outcome.status === "executed" ? outcome.metas : stored.metas
+        await write({ ...stored, job: applyOutcome(stored.job, outcome, failedAttempts), failedAttempts, metas, wastedMetas: [ ...stored.wastedMetas, ...outcome.wastedMetas ] })
         return true
       })
     },
@@ -103,7 +127,10 @@ export function createFileStore(dir: string): Store {
         const stored = await readStored(jobId)
         if (!stored) throw new Error(`Unknown job "${jobId}"`)
         const { status } = stored.job
-        if (key in stored.checkpoints || status === "executed" || status === "superseded") return false
+        if (key in stored.checkpoints || status === "executed" || status === "superseded") {
+          await write({ ...stored, wastedMetas: [ ...stored.wastedMetas, ...metas ] })
+          return false
+        }
         await write({ ...stored, checkpoints: { ...stored.checkpoints, [key]: { output, metas } } })
         return true
       })
@@ -114,7 +141,8 @@ export function createFileStore(dir: string): Store {
         const stored = await readStored(jobId)
         if (!stored) throw new Error(`Unknown job "${jobId}"`)
         assertCheckpointable(stored.job)
-        await write({ ...stored, checkpoints: {} })
+        const dropped = Object.values(stored.checkpoints).flatMap(checkpoint => checkpoint.metas)
+        await write({ ...stored, checkpoints: {}, wastedMetas: [ ...stored.wastedMetas, ...dropped ] })
       })
     },
 

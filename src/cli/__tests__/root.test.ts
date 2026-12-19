@@ -119,7 +119,7 @@ describe("CLI root", () => {
     expect(calls).toEqual([])
     expect(created).toMatchObject([ { type: "page", status: "created", inputIds: [ "page-1" ], config: { model: "google/gemma-4-26b-a4b" } } ])
 
-    await runCliJobs({ ...opts, jobIds: [ created[0].id ] })
+    await runCliJobs({ ...opts, selection: { ids: [ created[0].id ] } })
 
     expect(calls).toEqual([ "ocr", "ConceptExtractor", "PrepMeta" ])
     expect(await createFilePrep(dir).data.loadState("p")).toMatchObject({ images: [ { id: "page-1", processed: true } ], concepts: [ { name: "Mitosis" } ] })

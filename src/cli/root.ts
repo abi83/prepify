@@ -1,8 +1,9 @@
 import path from "path"
 
+import { observedUsageOf } from "@/core/cost"
 import type { Job } from "@/core/job"
 import type { Llm } from "@/core/ports"
-import { planJobs, runJobs, runGeneration, untracked, type GenerationProgress, type RunnerPorts, type RunSummary } from "@/lib/jobs/generation"
+import { planJobs, runJobs, runGeneration, untracked, type GenerationProgress, type RunnerPorts, type RunSelection, type RunSummary } from "@/lib/jobs/generation"
 import { AzureLlm, type AzureConnection } from "@/lib/llm/azureLlm"
 import { GeminiLlm } from "@/lib/llm/geminiLlm"
 import { OpenAiLlm } from "@/lib/llm/openAiLlm"
@@ -13,8 +14,10 @@ import { loadModelCatalog } from "@/lib/modelCatalogFile"
 import { createDiskSampler } from "@/lib/sampler/diskSampler"
 import type { ModelCatalog } from "@/types/modelCatalog"
 
+import { selectWithinBudget } from "./budget"
 import type { CliConfig } from "./config"
 import { createFilePrep } from "./filePrep"
+import { formatStatus, usefulMetas } from "./status"
 
 const ACTOR_ID = "cli"
 const PREP_ID = "cli-prep"
@@ -108,11 +111,37 @@ async function createCliRoot(options: CliOptions) {
   return { ports, params }
 }
 
-/** Executes the given jobs, or every unfinished job when `jobIds` is empty. */
-export async function runCliJobs(options: CliOptions & { jobIds: string[] }): Promise<RunSummary> {
+/** Executes the selected jobs; per-job failures are in the summary, not thrown. */
+export async function runCliJobs(options: CliOptions & { selection: RunSelection }): Promise<RunSummary> {
   const { ports, params } = await createCliRoot(options)
-  const selection = options.jobIds.length === 0 ? { limit: Infinity } : { ids: options.jobIds }
-  return runJobs(ports, { ...params, selection })
+  return runJobs(ports, { ...params, selection: options.selection })
+}
+
+/**
+ * Picks the oldest unfinished jobs whose cumulative high estimate fits `budgetUsd`, from the mean usage observed
+ * in this prep's own past calls. Throws when a needed step has never run (nothing to estimate from).
+ */
+export async function selectCliJobsWithinBudget({ prepDir, budgetUsd }: { prepDir: string; budgetUsd: number }): Promise<{ ids: string[]; estimateUsd: number }> {
+  const prep = createFilePrep(prepDir)
+  const [ unfinished, stored, catalog ] = await Promise.all([ prep.listUnfinishedJobs(ACTOR_ID, PREP_ID), prep.readStoredJobs(), loadModelCatalog() ])
+  const { jobs, estimateUsd } = selectWithinBudget(catalog, unfinished, observedUsageOf(stored.flatMap(usefulMetas)), budgetUsd)
+  return { ids: jobs.map(job => job.id), estimateUsd }
+}
+
+/** Re-executes one `failed` job, reusing its checkpoints; `force` drops them first so every step reruns. */
+export async function retryCliJob(options: CliOptions & { jobId: string; force: boolean }): Promise<RunSummary> {
+  const { jobId, force } = options
+  const prep = createFilePrep(options.prepDir)
+  const job = await prep.store.getJob(ACTOR_ID, jobId)
+  if (!job) throw new Error(`Unknown job "${jobId}"`)
+  if (job.status !== "failed") throw new Error(`Job "${jobId}" is ${job.status}, not failed`)
+  if (force) await prep.store.clearCheckpoints(ACTOR_ID, jobId)
+  return runCliJobs({ ...options, selection: { ids: [ jobId ] } })
+}
+
+/** Jobs by state, with reason, checkpointed steps and cost per job and step. */
+export async function cliStatus(prepDir: string): Promise<string> {
+  return formatStatus(await createFilePrep(prepDir).readStoredJobs())
 }
 
 /** Runs the whole pipeline: OCR, then everything else the target needs. */
