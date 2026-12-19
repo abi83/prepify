@@ -4,7 +4,7 @@ import { createInMemoryStore } from "@/core/inMemoryStore"
 import type { ExecutionConfig, Job } from "@/core/job"
 import type { PlanTarget } from "@/core/lib/planner"
 import type { Llm, ProgressSink } from "@/core/ports"
-import { executePrep, type ExecutionDeps, type ExecutionParams } from "@/lib/jobs/execution"
+import { executePrep, MAX_QUESTION_ROUNDS, type ExecutionDeps, type ExecutionParams } from "@/lib/jobs/execution"
 import type { PrepState } from "@/types/prepState"
 
 const CONFIG: ExecutionConfig = { model: "gpt-5-nano", tier: "flex", timeoutMs: 1000, maxRetries: 0 }
@@ -31,8 +31,8 @@ function fakeDeps(failType?: string, pageIds = [ "i1" ], failJob: (job: Job) => 
     definitionFor: async job => ({
       type: job.type,
       async run() {
+        if (job.type === "question" && !seen.some(s => s.id === job.id)) state.questionJobCount++
         seen.push(job)
-        if (job.type === "question") state.questionJobCount++
         inFlight++
         maxInFlight = Math.max(maxInFlight, inFlight)
         await new Promise(resolve => setTimeout(resolve, 1))
@@ -48,7 +48,7 @@ function fakeDeps(failType?: string, pageIds = [ "i1" ], failJob: (job: Job) => 
       },
     }),
   }
-  const statuses = async () => Promise.all(seen.filter(job => job.type === "question").map(async job => (await deps.store.getJob("user-1", job.id))!))
+  const statuses = async () => Promise.all([ ...new Set(seen.filter(job => job.type === "question").map(job => job.id)) ].map(async id => (await deps.store.getJob("user-1", id))!))
   return { deps, ran, maxInFlight: () => maxInFlight, questionJobs: statuses }
 }
 
@@ -82,54 +82,55 @@ describe("executePrep", () => {
     expect(ran).toEqual([])
   })
 
-  describe("replacing failed question jobs", () => {
+  describe("retrying failed question jobs in place", () => {
     const withFlashcards: PlanTarget = { ...TARGET, questionCount: 2, flashcardCount: 2 }
     const countBy = (jobs: Job[], status: Job["status"], flashcard: boolean) =>
       jobs.filter(job => job.status === status && (job.question?.questionType === "flashcard") === flashcard).length
 
-    it("supersedes a failed job and runs a fresh task in its place", async () => {
+    it("re-runs a failed job in place and creates no extra job rows", async () => {
       let failures = 2
       const { deps, ran, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question" && failures-- > 0)
-      await executePrep(deps, params(1))
+      const failed = await executePrep(deps, params(1))
 
       const jobs = await questionJobs()
-      expect(jobs).toHaveLength(5)
-      expect(jobs.filter(job => job.status === "superseded")).toHaveLength(2)
-      expect(jobs.filter(job => job.status === "executed")).toHaveLength(3)
+      expect(failed).toEqual([])
+      expect(jobs).toHaveLength(3)
+      expect(jobs.every(job => job.status === "executed")).toBe(true)
       expect(ran.filter(type => type === "question")).toHaveLength(3)
     })
 
-    it("stops at twice the requested jobs, leaving the rest failed without throwing", async () => {
+    it(`stops after ${MAX_QUESTION_ROUNDS} rounds, leaving the job failed without throwing and reporting it`, async () => {
       const { deps, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question")
-      await expect(executePrep(deps, params(2))).resolves.toBeUndefined()
+      const failed = await executePrep(deps, params(2))
 
       const jobs = await questionJobs()
-      expect(jobs).toHaveLength(6)
-      expect(jobs.filter(job => job.status === "superseded")).toHaveLength(3)
-      expect(jobs.filter(job => job.status === "failed")).toHaveLength(3)
+      expect(jobs).toHaveLength(3)
+      expect(jobs.every(job => job.status === "failed")).toBe(true)
+      expect(failed.map(entry => entry.jobId).sort()).toEqual(jobs.map(job => job.id).sort())
+      expect(failed[0].reason).toBe("boom")
     })
 
-    it("budgets quiz questions and flashcards separately and keeps each in its class", async () => {
+    it("retries each class in place, keeping its type", async () => {
       const { deps, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.question?.questionType === "flashcard")
-      await executePrep(deps, { ...params(2), target: withFlashcards })
+      const failed = await executePrep(deps, { ...params(2), target: withFlashcards })
 
       const jobs = await questionJobs()
+      expect(jobs).toHaveLength(4)
       expect(countBy(jobs, "executed", false)).toBe(2)
-      expect(countBy(jobs, "superseded", false)).toBe(0)
-      expect(countBy(jobs, "superseded", true)).toBe(2)
       expect(countBy(jobs, "failed", true)).toBe(2)
-      expect(jobs.filter(job => job.question?.questionType !== "flashcard").every(job => job.question?.questionType === "single_choice")).toBe(true)
+      expect(failed).toHaveLength(2)
     })
 
-    it("replaces a failed job once per requested job, even when the replacement fails too", async () => {
-      let failures = 3
-      const { deps, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question" && failures-- > 0)
-      await executePrep(deps, { ...params(5), target: { ...TARGET, questionCount: 1 } })
+    it("reports only the jobs still failing after their last round", async () => {
+      let doomed: string | undefined
+      const { deps, questionJobs } = fakeDeps(undefined, [ "i1" ], job => job.type === "question" && (doomed ??= job.id) === job.id)
+      const failed = await executePrep(deps, { ...params(1), target: { ...TARGET, questionCount: 2 } })
 
       const jobs = await questionJobs()
       expect(jobs).toHaveLength(2)
-      expect(countBy(jobs, "superseded", false)).toBe(1)
+      expect(failed).toHaveLength(1)
       expect(countBy(jobs, "failed", false)).toBe(1)
+      expect(countBy(jobs, "executed", false)).toBe(1)
     })
 
     it("still throws when a question job throws outside the job (lost commit race)", async () => {

@@ -115,7 +115,9 @@ case "retry": {
 case "all": {
   if (jobIds.length > 0) fail()
   const apiKey = await apiKeyOrExit()
-  await runCli({ prepDir, samplesRoot, apiKey, config, onProgress: logProgress })
+  const { failed } = await runCli({ prepDir, samplesRoot, apiKey, config, onProgress: logProgress })
+  for (const { jobId, reason } of failed) console.error(`${jobId} left failed: ${reason}`)
+  if (failed.length > 0) process.exitCode = 1
   break
 }
 default:

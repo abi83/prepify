@@ -1,5 +1,5 @@
 import type { ExecutionConfig, Job } from "@/core/job"
-import { nextJobs, planQuestionJobs, type JobSpec, type PlanTarget, type QuestionClassCounts } from "@/core/lib/planner"
+import { nextJobs, type JobSpec, type PlanTarget } from "@/core/lib/planner"
 import type { Llm, ProgressSink, Store } from "@/core/ports"
 import { runJob, type JobDefinition } from "@/core/runJob"
 import { JOB_STAGES, stageOf, type JobStage } from "@/types/jobTypes"
@@ -64,7 +64,7 @@ export async function withConcurrency<T>(tasks: Array<() => Promise<T>>, limit: 
   return results
 }
 
-/** Progress derived from the jobs a run has seen: replacements join the set, so totals never lag. */
+/** Progress derived from the jobs a run has seen: jobs added mid-run join the set, so totals never lag. */
 class JobSetProgress {
   private readonly jobs: Job[] = []
   private readonly settled = new Set<string>()
@@ -141,72 +141,64 @@ async function runJobs(run: Run, jobs: Job[]): Promise<void> {
   )
 }
 
-/** Plans and persists `counts` fresh question jobs to stand in for failed ones. */
-type PlanReplacements = (counts: QuestionClassCounts) => Promise<Job[]>
-
-/** Replacements drawn from `target`'s types and difficulty mix, created with `config` from the prep's current state. */
-function replacementPlanner(deps: ExecutionDeps, actorId: string, { prepId, config, target }: PlanParams): PlanReplacements {
-  return async counts => createJobs(deps.store, actorId, config, planQuestionJobs(await deps.loadState(prepId), target, counts))
+/** A question job still `failed` after its last round. */
+export interface FailedJob {
+  jobId: string
+  reason: string
 }
 
-const isFlashcard = (job: Job) => job.question?.questionType === "flashcard"
+/** Rounds a failed question job runs per run: the first attempt plus in-place retries. */
+export const MAX_QUESTION_ROUNDS = 3
 
 /**
- * Runs question `jobs`, then replaces failures in rounds: each class (quiz / flashcard) plans one fresh task per
- * failure and supersedes the failed job. A class may create at most as many replacements as it had jobs
- * (2x in total); beyond that, failures stay `failed` and the run finishes short. Throws on jobs that threw or lost their commit race.
+ * Runs question `jobs`, re-running failures in place for up to `MAX_QUESTION_ROUNDS` rounds (no new jobs; an
+ * exhausted job redraws its concept mix each round). Jobs still failing after the last round stay `failed` and
+ * are returned: the run finishes short. Throws on jobs that threw or lost their commit race.
  */
-async function runQuestionJobs(run: Run, jobs: Job[], planReplacements: PlanReplacements): Promise<void> {
-  const remaining: QuestionClassCounts = { quiz: jobs.filter(job => !isFlashcard(job)).length, flashcard: jobs.filter(isFlashcard).length }
+async function runQuestionJobs(run: Run, jobs: Job[]): Promise<FailedJob[]> {
   let batch = jobs
-  while (batch.length > 0) {
+  let failed: FailedJob[] = []
+  for (let round = 1; round <= MAX_QUESTION_ROUNDS && batch.length > 0; round++) {
     const settled = await settleJobs(run, batch)
     assertNoneFailed(settled.flatMap(({ job, problem }) => problem === null ? [] : [ { id: job.id, reason: problem } ]), batch.length)
-
-    const failed = settled.filter(entry => entry.failureReason !== null).map(entry => entry.job)
-    const quiz = failed.filter(job => !isFlashcard(job)).slice(0, remaining.quiz)
-    const flashcard = failed.filter(isFlashcard).slice(0, remaining.flashcard)
-    if (quiz.length + flashcard.length === 0) return
-
-    batch = await planReplacements({ quiz: quiz.length, flashcard: flashcard.length })
-    run.progress.add(batch)
-    for (const job of [ ...quiz, ...flashcard ]) await run.deps.store.supersedeJob(run.params.actorId, job.id)
-    remaining.quiz -= quiz.length
-    remaining.flashcard -= flashcard.length
+    failed = settled.flatMap(({ job, failureReason }) => failureReason === null ? [] : [ { jobId: job.id, reason: failureReason } ])
+    batch = settled.filter(entry => entry.failureReason !== null).map(entry => entry.job)
   }
+  return failed
 }
 
 /**
  * The one place that orders stages and applies the failure policy. Runs `jobs` stage by stage, so later stages see earlier outputs.
- * Within a stage jobs run concurrently. With `planReplacements`, failed question jobs are replaced instead of throwing.
+ * Within a stage jobs run concurrently. Failed question jobs are retried in place instead of throwing; those still failing are returned.
  */
-async function runJobSet(run: Run, jobs: Job[], planReplacements: PlanReplacements | null): Promise<void> {
+async function runJobSet(run: Run, jobs: Job[]): Promise<FailedJob[]> {
   run.progress.add(jobs)
+  const left: FailedJob[] = []
   for (const stage of JOB_STAGES) {
     const stageJobs = jobs.filter(job => stageOf(job.type) === stage)
     if (stageJobs.length === 0) continue
     run.progress.report(stage)
-    if (stage === "questions" && planReplacements) await runQuestionJobs(run, stageJobs, planReplacements)
+    if (stage === "questions") left.push(...await runQuestionJobs(run, stageJobs))
     else await runJobs(run, stageJobs)
   }
+  return left
 }
 
 /**
  * Drives a prep to `target`: runs `options.jobs`, then plans the next stage, creates and runs its jobs, and repeats
  * (page → N question jobs) until the planner has nothing left. A failed stage throws rather than re-planning, since the unmet stage would plan the same jobs again.
- * Failed question jobs are the exception: they are replaced (see `runQuestionJobs`), and what can't be replaced stays `failed` without throwing.
+ * Failed question jobs are the exception: they are retried in place (see `runQuestionJobs`); those still failing stay `failed`, are returned, and don't throw.
  */
-export async function executePrep(deps: ExecutionDeps, params: ExecutionParams, options: EngineOptions = {}): Promise<void> {
+export async function executePrep(deps: ExecutionDeps, params: ExecutionParams, options: EngineOptions = {}): Promise<FailedJob[]> {
   const run: Run = { deps, params, progress: new JobSetProgress(deps.progress) }
-  const planReplacements = replacementPlanner(deps, params.actorId, params)
-  await runJobSet(run, options.jobs ?? [], planReplacements)
+  const failed = await runJobSet(run, options.jobs ?? [])
   const { stages } = options
   for (;;) {
     const state = await deps.loadState(params.prepId)
     const specs = nextJobs(state, params.target).filter(spec => !stages || stages.includes(stageOf(spec.type)))
-    if (specs.length === 0) return
-    await runJobSet(run, await createJobs(deps.store, params.actorId, params.config, specs), planReplacements)
-    if (stages) return
+    if (specs.length === 0) return failed
+    failed.push(...await runJobSet(run, await createJobs(deps.store, params.actorId, params.config, specs)))
+    if (stages) return failed
   }
 }
 
@@ -214,8 +206,8 @@ export async function executePrep(deps: ExecutionDeps, params: ExecutionParams, 
 export type JobResult = { jobId: string; status: "executed" } | { jobId: string; status: "failed"; reason: string }
 
 /**
- * Runs exactly `jobs`, stage by stage (later stages see earlier outputs), concurrently within a stage. Plans and
- * replaces nothing and never throws on a job's failure: every job gets a result.
+ * Runs exactly `jobs`, stage by stage (later stages see earlier outputs), concurrently within a stage. Plans
+ * and retries nothing and never throws on a job's failure: every job gets a result.
  */
 export async function executeJobs(deps: RunDeps, params: RunParams, jobs: Job[]): Promise<JobResult[]> {
   const run: Run = { deps, params, progress: new JobSetProgress(deps.progress) }

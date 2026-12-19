@@ -130,10 +130,6 @@ function toJob<TOutput>(row: JobRow & { inputs: { entityId: string }[] }): Job<T
     if (row.failureReason === null) throw new Error(`Job ${row.id} is failed but has no failureReason`)
     return { ...base, status: "failed", output: null, failureReason: row.failureReason, terminal: row.attempts >= MAX_JOB_ATTEMPTS }
   }
-  if (row.status === "superseded") {
-    if (row.failureReason === null) throw new Error(`Job ${row.id} is superseded but has no failureReason`)
-    return { ...base, status: "superseded", output: null, failureReason: row.failureReason }
-  }
   if (row.output !== null || row.failureReason !== null) {
     throw new Error(`Job ${row.id} is ${row.status} but already has output or a failureReason`)
   }
@@ -230,7 +226,7 @@ export function createPrismaStore(): Store {
       await assertOwnsJob(actorId, jobId)
       return prisma.$transaction(async tx => {
         // Touching the job row locks it, serializing this step with a concurrent job commit.
-        const open = await tx.job.updateMany({ where: { id: jobId, status: { notIn: [ "executed", "superseded" ] } }, data: { updatedAt: new Date() } })
+        const open = await tx.job.updateMany({ where: { id: jobId, status: { not: "executed" } }, data: { updatedAt: new Date() } })
         const checkpointId = randomUUID()
         const inserted = open.count === 1
           ? await tx.jobCheckpoint.createMany({ data: [ { id: checkpointId, jobId, key, output: output as Prisma.InputJsonValue } ], skipDuplicates: true })
@@ -248,20 +244,12 @@ export function createPrismaStore(): Store {
       await prisma.$transaction(tx => dropCheckpoints(tx, jobId))
     },
 
-    async supersedeJob(actorId: string, jobId: string): Promise<void> {
-      const job = await assertOwnsJob(actorId, jobId)
-      await prisma.$transaction(async tx => {
-        const result = await tx.job.updateMany({ where: { id: jobId, status: "failed" }, data: { status: "superseded" } })
-        if (result.count !== 1) throw new Error(`Job ${jobId} is not failed`)
-        await syncPrepStatus(tx, job.prepId)
-      })
-    },
   }
 }
 
 /** Deletes a job's checkpoints, flagging the calls behind them wasted (`checkpointId` is nulled by the FK). Throws if the job is done. */
 async function dropCheckpoints(tx: Prisma.TransactionClient, jobId: string): Promise<void> {
-  const open = await tx.job.updateMany({ where: { id: jobId, status: { notIn: [ "executed", "superseded" ] } }, data: { updatedAt: new Date() } })
+  const open = await tx.job.updateMany({ where: { id: jobId, status: { not: "executed" } }, data: { updatedAt: new Date() } })
   if (open.count !== 1) throw new Error(`Job ${jobId} is done; its checkpoints are frozen`)
   await tx.generationMeta.updateMany({ where: { checkpoint: { jobId } }, data: { wasted: true } })
   await tx.jobCheckpoint.deleteMany({ where: { jobId } })
