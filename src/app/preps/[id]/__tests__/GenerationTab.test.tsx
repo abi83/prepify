@@ -31,6 +31,10 @@ const call = { step: "build", promptTokens: 1, cachedTokens: 0, completionTokens
 const gen = (jobId: string, status: JobGenerationDetail["status"], failureReason: string | null): JobGenerationDetail =>
   ({ jobId, type: "question", status, failureReason, updatedAt: new Date(0), subject: "single_choice · easy", model: "gpt-5-nano", tier: "flex", calls: [ call ], steps: [] })
 
+const step = (key: string, done: number): JobGenerationDetail["steps"][number] =>
+  ({ key, label: key, done, total: 1, status: done > 0 ? "done" : "failed", costUsd: 0, wastedUsd: 0 })
+const withFinishedStep = (g: JobGenerationDetail): JobGenerationDetail => ({ ...g, steps: [ step("mix", 1), step("build", 1) ] })
+
 const renderTab = (generations: Record<string, JobGenerationDetail>) =>
   render(<GenerationTab {...{ prep: { id: "p1" }, questions: [], progress: null, generations, expectRun: vi.fn() } as unknown as PrepTabProps} />)
 
@@ -95,8 +99,22 @@ describe("GenerationTab steps and cost", () => {
 })
 
 describe("GenerationTab force retry", () => {
+  it("offers only Retry when the mix is the only checkpoint", () => {
+    renderTab({ a: { ...gen("a", "failed", "boom"), steps: [ step("mix", 1), step("question", 0) ] } })
+
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Force retry" })).not.toBeInTheDocument()
+  })
+
+  it("offers Retry and Force retry when a step beyond the mix has a checkpoint", () => {
+    renderTab({ a: withFinishedStep(gen("a", "failed", "boom")) })
+
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Force retry" })).toBeInTheDocument()
+  })
+
   it("asks for confirmation before discarding checkpoints, then force-retries and runs", async () => {
-    renderTab({ a: gen("a", "failed", "boom") })
+    renderTab({ a: withFinishedStep(gen("a", "failed", "boom")) })
 
     await userEvent.click(screen.getByRole("button", { name: "Force retry" }))
     expect(mockForceRetryJob).not.toHaveBeenCalled()
@@ -110,7 +128,7 @@ describe("GenerationTab force retry", () => {
   })
 
   it("does nothing when the confirmation is cancelled", async () => {
-    renderTab({ a: gen("a", "failed", "boom") })
+    renderTab({ a: withFinishedStep(gen("a", "failed", "boom")) })
 
     await userEvent.click(screen.getByRole("button", { name: "Force retry" }))
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
