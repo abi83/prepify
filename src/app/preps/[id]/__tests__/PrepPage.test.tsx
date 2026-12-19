@@ -38,7 +38,7 @@ import PrepPage from "@/app/preps/[id]/PrepPage"
 import { BYOK_TEXT_HARD_LIMIT } from "@/core/lib/config"
 import { formatDate } from "@/lib/format"
 import { clearUploads } from "@/lib/uploadQueue"
-import type { GenerationCall, JobGeneration, JobGenerationDetail, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
+import type { GenerationCall, JobGenerationDetail, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
 
 const prep: Prep = {
   id: "p1", userId: "u1", title: "Biology", createdAt: new Date(0), visibility: "private",
@@ -62,7 +62,7 @@ function concept(overrides: Partial<StatedConcept> = {}): StatedConcept {
 const call = (promptTokens: number, completionTokens: number, costUsd: number): GenerationCall =>
   ({ step: "build", promptTokens, cachedTokens: 0, completionTokens, costUsd, executionMs: 1, wasted: false, generatedAt: CREATED_AT })
 
-function gen(jobId: string, calls: GenerationCall[], overrides: Partial<JobGeneration> = {}): JobGenerationDetail {
+function gen(jobId: string, calls: GenerationCall[], overrides: Partial<JobGenerationDetail> = {}): JobGenerationDetail {
   return { jobId, type: "question", status: "executed", failureReason: null, updatedAt: new Date(0), subject: "single_choice · easy", model: "gpt-5-nano", tier: "flex", calls, steps: [], ...overrides }
 }
 
@@ -222,7 +222,7 @@ describe("PrepPage generation log", () => {
   it("lists generation jobs chronologically with type, subject, status, model, cost and date, and the prep total", async () => {
     const later = new Date("2026-03-05T12:00:00Z")
     const generations = {
-      j1: gen("j1", [ { ...call(20, 5, 0.1), generatedAt: later } ], { type: "page", status: "failed", subject: "Page 2", model: "gpt-5-mini" }),
+      j1: gen("j1", [ { ...call(20, 5, 0.1), generatedAt: later } ], { type: "page", status: "failed", subject: "Page 2", model: "gpt-5-mini", steps: [ { key: "ocr", label: "OCR", done: 1, total: 3, status: "failed", costUsd: 0, wastedUsd: 0 } ] }),
       j2: gen("j2", [ call(10, 5, 0.5) ]),
     }
     renderPage([], { generations })
@@ -231,7 +231,7 @@ describe("PrepPage generation log", () => {
     const rows = within(log).getAllByRole("row")
     expect(rows).toHaveLength(4)
     expect(rows[1]).toHaveTextContent(`Question · single_choice · easyexecutedgpt-5-nano · $0.50010 in / 5 out${formatDate(CREATED_AT)}`)
-    expect(rows[2]).toHaveTextContent(`Page job · Page 2failedRetryForce retrygpt-5-mini · $0.10020 in / 5 out${formatDate(later)}`)
+    expect(rows[2]).toHaveTextContent(`Page job · Page 2failedRetryForce retry✗ OCR 1/3gpt-5-mini · $0.10020 in / 5 out${formatDate(later)}`)
     expect(rows[3]).toHaveTextContent("Total$0.60030 in / 10 out")
   })
 })

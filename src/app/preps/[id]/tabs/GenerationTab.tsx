@@ -37,6 +37,11 @@ interface RetryProps {
   onForceRetry: (jobId: string) => void
 }
 
+/** Force retry only helps when a step beyond the concept mix has a checkpoint to discard. */
+function hasDiscardableStep(g: JobGenerationDetail): boolean {
+  return g.steps.some(step => step.key !== "mix" && step.done > 0)
+}
+
 function LogRow({ generation: g, retrying, onRetry, onForceRetry }: RetryProps & { generation: JobGenerationDetail }) {
   const { promptTokens, completionTokens } = totalsOf([ g ])
   return (
@@ -49,7 +54,9 @@ function LogRow({ generation: g, retrying, onRetry, onForceRetry }: RetryProps &
             {g.failureReason && <span className="block max-w-xs whitespace-pre-line text-error">{g.failureReason}</span>}
             <span className="mt-1 flex gap-1.5">
               <Button variant="outline" size="sm" disabled={retrying} onClick={() => onRetry(g.jobId)}>Retry</Button>
-              <Button variant="outline" size="sm" disabled={retrying} onClick={() => onForceRetry(g.jobId)}>Force retry</Button>
+              {hasDiscardableStep(g) && (
+                <Button variant="outline" size="sm" disabled={retrying} onClick={() => onForceRetry(g.jobId)}>Force retry</Button>
+              )}
             </span>
           </>
         )}
