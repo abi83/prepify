@@ -5,7 +5,7 @@ import type { ListUnfinishedJobs, Ports } from "@/core/ports"
 import type { JobDefinition } from "@/core/runJob"
 import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE, type JobStage } from "@/types/jobTypes"
 
-import { createJobs, executeJobs, executePrep, type ExecutionDeps, type RunDeps, type RunParams } from "./execution"
+import { createJobs, executeJobs, executePrep, type ExecutionDeps, type JobResult, type RunDeps, type RunParams } from "./execution"
 import { createLlmConceptMerger, createPageJobDefinition } from "./pageJob"
 import { createQuestionJobDefinition } from "./questionJob"
 
@@ -96,42 +96,54 @@ export interface CreateJobsParams {
 }
 
 /**
- * Plans the prep's next stage and persists it as `created` jobs without executing them.
- * Throws while unfinished jobs exist, since the planner would plan the same stage again.
+ * Plans the prep's next stage and persists it as `created` jobs without executing them: the `page` job, or —
+ * once concepts exist — every question job at once. Idempotent: with unfinished jobs it plans nothing and returns them.
  */
-export async function createNextJobs(
+export async function planJobs(
   ports: Pick<RunnerPorts, "store" | "data" | "listUnfinishedJobs">,
   { actorId, prepId, config, target }: CreateJobsParams,
 ): Promise<Job[]> {
   const unfinished = await ports.listUnfinishedJobs(actorId, prepId)
-  if (unfinished.length > 0) throw new Error(`${unfinished.length} unfinished job(s) exist (${unfinished.map(job => job.id).join(", ")}); run them first`)
-  const specs = nextJobs(await ports.data.loadState(prepId), target)
-  return createJobs(ports.store, actorId, config, specs)
+  if (unfinished.length > 0) return unfinished
+  return createJobs(ports.store, actorId, config, nextJobs(await ports.data.loadState(prepId), target))
 }
 
-export interface RunCreatedParams extends RunnerOptions {
-  /** Jobs to run; empty runs every unfinished job. */
-  jobIds: string[]
+/** Which jobs to run. `limit` picks the first N of the prep's unfinished jobs, oldest first. */
+export type RunSelection =
+  | { ids: string[] }
+  | { limit: number }
+
+export interface RunJobsParams extends RunnerOptions {
+  selection: RunSelection
+}
+
+export interface RunSummary {
+  results: JobResult[]
+  /** Unfinished jobs the `limit` cap left untouched (still `created`, `interrupted` or `failed`). */
+  skipped: string[]
 }
 
 async function requireUnfinished(store: RunnerPorts["store"], actorId: string, jobId: string): Promise<Job> {
   const job = await store.getJob(actorId, jobId)
   if (!job) throw new Error(`Unknown job "${jobId}"`)
-  if (job.status === "executed") throw new Error(`Job "${jobId}" is already executed`)
-  if (job.status === "running") throw new Error(`Job "${jobId}" is already running`)
+  if (job.status === "executed" || job.status === "running" || job.status === "superseded") throw new Error(`Job "${jobId}" is ${job.status}`)
   return job
 }
 
-/** Executes the given `created`/`failed`/`interrupted` jobs (all unfinished when none given), stage by stage; returns them. */
-export async function runCreatedJobs(ports: RunnerPorts, options: RunCreatedParams): Promise<Job[]> {
-  const { actorId, prepId, jobIds } = options
-  const jobs = jobIds.length === 0
-    ? await ports.listUnfinishedJobs(actorId, prepId)
-    : await Promise.all([ ...new Set(jobIds) ].map(id => requireUnfinished(ports.store, actorId, id)))
+async function select(ports: RunnerPorts, { actorId, prepId, selection }: RunJobsParams): Promise<{ jobs: Job[]; skipped: Job[] }> {
+  if ("ids" in selection) return { jobs: await Promise.all([ ...new Set(selection.ids) ].map(id => requireUnfinished(ports.store, actorId, id))), skipped: [] }
+  const unfinished = await ports.listUnfinishedJobs(actorId, prepId)
+  const jobs = unfinished.slice(0, selection.limit)
+  return { jobs, skipped: unfinished.filter(job => !jobs.includes(job)) }
+}
+
+/** Executes the selected jobs (stage by stage, existing concurrency) and reports each; jobs outside the selection are never touched. */
+export async function runJobs(ports: RunnerPorts, options: RunJobsParams): Promise<RunSummary> {
+  const { jobs, skipped } = await select(ports, options)
   const { deps, params } = createRunner(ports, options)
-  await executeJobs(deps, params, jobs)
+  const results = await executeJobs(deps, params, jobs)
   options.onProgress({ stage: "done" })
-  return jobs
+  return { results, skipped: skipped.map(job => job.id) }
 }
 
 /** Processes the prep's images that lack a page (OCR, concepts, meta), re-executing unfinished page jobs first. */

@@ -18,6 +18,12 @@ describe("derivePrepStatus", () => {
     expect(derivePrepStatus([ job("page", "failed", MAX - 1) ], MAX)).toBe("processing")
   })
 
+  it("is processing for a partly-run set, ready only once the last job executes", () => {
+    const jobs = [ job("page", "executed"), ...Array.from({ length: 3 }, () => job("question", "executed")), job("question", "created") ]
+    expect(derivePrepStatus(jobs, MAX)).toBe("processing")
+    expect(derivePrepStatus(jobs.map(j => ({ ...j, status: "executed" as const })), MAX)).toBe("ready")
+  })
+
   it("is ready when every job executed", () => {
     expect(derivePrepStatus([ job("page", "executed"), job("question", "executed") ], MAX)).toBe("ready")
   })

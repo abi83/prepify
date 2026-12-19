@@ -2,7 +2,7 @@ import path from "path"
 
 import type { Job } from "@/core/job"
 import type { Llm } from "@/core/ports"
-import { createNextJobs, runCreatedJobs, runGeneration, untracked, type GenerationProgress, type RunnerPorts } from "@/lib/jobs/generation"
+import { planJobs, runJobs, runGeneration, untracked, type GenerationProgress, type RunnerPorts, type RunSummary } from "@/lib/jobs/generation"
 import { AzureLlm, type AzureConnection } from "@/lib/llm/azureLlm"
 import { GeminiLlm } from "@/lib/llm/geminiLlm"
 import { OpenAiLlm } from "@/lib/llm/openAiLlm"
@@ -75,7 +75,7 @@ const executionConfig =({ llm, job }: CliConfig) => ({ model: llm.model, tier: l
 export async function createCliJobs({ prepDir, config }: Pick<CliOptions, "prepDir" | "config">): Promise<Job[]> {
   cliProvider(config, await loadModelCatalog())
   const prep = createFilePrep(prepDir)
-  return createNextJobs(
+  return planJobs(
     { store: prep.store, data: prep.data, listUnfinishedJobs: prep.listUnfinishedJobs },
     { actorId: ACTOR_ID, prepId: PREP_ID, config: executionConfig(config), target: config.target },
   )
@@ -108,10 +108,11 @@ async function createCliRoot(options: CliOptions) {
   return { ports, params }
 }
 
-/** Executes the given `created`/`failed` jobs, or every unfinished job when `jobIds` is empty. */
-export async function runCliJobs(options: CliOptions & { jobIds: string[] }): Promise<Job[]> {
+/** Executes the given jobs, or every unfinished job when `jobIds` is empty. */
+export async function runCliJobs(options: CliOptions & { jobIds: string[] }): Promise<RunSummary> {
   const { ports, params } = await createCliRoot(options)
-  return runCreatedJobs(ports, { ...params, jobIds: options.jobIds })
+  const selection = options.jobIds.length === 0 ? { limit: Infinity } : { ids: options.jobIds }
+  return runJobs(ports, { ...params, selection })
 }
 
 /** Runs the whole pipeline: OCR, then everything else the target needs. */
