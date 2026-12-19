@@ -1,7 +1,7 @@
 import { readFile, readdir } from "fs/promises"
 import path from "path"
 
-import { createFileStore } from "@/core/fileStore"
+import { createFileStore, readStoredJobs, type Stored } from "@/core/fileStore"
 import type { Job } from "@/core/job"
 import { countConceptUsage } from "@/core/lib/planner"
 import type { ListUnfinishedJobs, PrepData, PrepImageRef, Store } from "@/core/ports"
@@ -18,9 +18,10 @@ export interface FilePrep {
   data: PrepData
   store: Store
   listUnfinishedJobs: ListUnfinishedJobs
+  /** Every job with its checkpoints and billed calls, oldest first. */
+  readStoredJobs: () => Promise<Stored[]>
 }
 
-const jobNumber = (job: Job) => Number(job.id.replace(/^job-/, ""))
 const isUnfinished = (job: Job) => job.status !== "executed" && job.status !== "superseded"
 
 /**
@@ -33,12 +34,7 @@ export function createFilePrep(dir: string): FilePrep {
   const jobsDir = path.join(dir, JOBS_DIR)
 
   async function readJobs(): Promise<Job[]> {
-    const names = await readdir(jobsDir).catch(err => {
-      if (err.code === "ENOENT") return []
-      throw err
-    })
-    const jobs = await Promise.all(names.map(async name => JSON.parse(await readFile(path.join(jobsDir, name), "utf-8")) as Job))
-    return jobs.sort((a, b) => jobNumber(a) - jobNumber(b))
+    return (await readStoredJobs(jobsDir)).map(({ job }) => job)
   }
 
   async function executed<T>(type: string): Promise<{ job: Job; output: T }[]> {
@@ -103,6 +99,7 @@ export function createFilePrep(dir: string): FilePrep {
   return {
     data,
     store,
+    readStoredJobs: () => readStoredJobs(jobsDir),
     listUnfinishedJobs: async () => (await readJobs()).filter(isUnfinished),
   }
 }
