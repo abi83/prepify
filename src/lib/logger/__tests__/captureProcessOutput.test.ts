@@ -7,7 +7,10 @@ const original = { ...console }
 const EVENTS = [ "warning", "unhandledRejection", "uncaughtException" ] as const
 const originalListeners = Object.fromEntries(EVENTS.map(event => [ event, process.listeners(event) ])) as Record<string, ((...args: any[]) => void)[]>
 
+const originalStderrWrite = process.stderr.write
+
 afterEach(() => {
+  process.stderr.write = originalStderrWrite
   Object.assign(console, original)
   for (const event of EVENTS) {
     process.removeAllListeners(event)
@@ -31,6 +34,15 @@ describe("captureProcessOutput", () => {
     console.error(new Error("boom").message, 42)
 
     expect(logger.calls).toEqual([ [ "info", "a b" ], [ "warn", "multi\nline" ], [ "error", "boom 42" ] ])
+  })
+
+  it("logs direct stderr writes as one error entry", () => {
+    const logger = recordingLogger()
+    captureProcessOutput(logger)
+
+    process.stderr.write("⨯ ReferenceError: x\n    at foo\n")
+
+    expect(logger.calls).toEqual([ [ "error", "⨯ ReferenceError: x\n    at foo" ] ])
   })
 
   it("logs process warnings as a single warn entry", () => {
