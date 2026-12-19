@@ -38,7 +38,7 @@ import PrepPage from "@/app/preps/[id]/PrepPage"
 import { BYOK_TEXT_HARD_LIMIT } from "@/core/lib/config"
 import { formatDate } from "@/lib/format"
 import { clearUploads } from "@/lib/uploadQueue"
-import type { GenerationCall, JobGeneration, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
+import type { GenerationCall, JobGeneration, JobGenerationDetail, PrepProgress, StatedConcept } from "@/repositories/prepStateRepository"
 
 const prep: Prep = {
   id: "p1", userId: "u1", title: "Biology", createdAt: new Date(0), visibility: "private",
@@ -52,18 +52,18 @@ function concept(overrides: Partial<StatedConcept> = {}): StatedConcept {
     id: "c1", name: "Mitosis", description: "Cell division producing two identical daughter cells.", importance: 0.9,
     misconceptions: [ "Mitosis makes gametes" ], language: "en", createdAt: CREATED_AT,
     generation: gen("j1", [
-      { promptTokens: 1000, cachedTokens: 200, completionTokens: 300, costUsd: 0.002, executionMs: 1500, wasted: false, generatedAt: CREATED_AT },
-      { promptTokens: 400, cachedTokens: 0, completionTokens: 100, costUsd: 0.0005, executionMs: 500, wasted: true, generatedAt: CREATED_AT },
+      { step: "build", promptTokens: 1000, cachedTokens: 200, completionTokens: 300, costUsd: 0.002, executionMs: 1500, wasted: false, generatedAt: CREATED_AT },
+      { step: "build", promptTokens: 400, cachedTokens: 0, completionTokens: 100, costUsd: 0.0005, executionMs: 500, wasted: true, generatedAt: CREATED_AT },
     ], { type: "page", subject: "Mitosis" }),
     ...overrides,
   }
 }
 
 const call = (promptTokens: number, completionTokens: number, costUsd: number): GenerationCall =>
-  ({ promptTokens, cachedTokens: 0, completionTokens, costUsd, executionMs: 1, wasted: false, generatedAt: CREATED_AT })
+  ({ step: "build", promptTokens, cachedTokens: 0, completionTokens, costUsd, executionMs: 1, wasted: false, generatedAt: CREATED_AT })
 
-function gen(jobId: string, calls: GenerationCall[], overrides: Partial<JobGeneration> = {}): JobGeneration {
-  return { jobId, type: "question", status: "executed", failureReason: null, updatedAt: new Date(0), subject: "single_choice · easy", model: "gpt-5-nano", tier: "flex", calls, ...overrides }
+function gen(jobId: string, calls: GenerationCall[], overrides: Partial<JobGeneration> = {}): JobGenerationDetail {
+  return { jobId, type: "question", status: "executed", failureReason: null, updatedAt: new Date(0), subject: "single_choice · easy", model: "gpt-5-nano", tier: "flex", calls, steps: [], ...overrides }
 }
 
 const flashcard = (id: string): Question =>
@@ -78,7 +78,7 @@ const question = (id: string, producedByJobId: string): Question =>
     },
   })
 
-interface RenderOverrides { images?: PrepImage[]; questions?: Question[]; attempts?: Attempt[]; progress?: PrepProgress | null; generations?: Record<string, JobGeneration>; tokensUsed?: number; costUsd?: number }
+interface RenderOverrides { images?: PrepImage[]; questions?: Question[]; attempts?: Attempt[]; progress?: PrepProgress | null; generations?: Record<string, JobGenerationDetail>; tokensUsed?: number; costUsd?: number }
 
 function renderPage(concepts: StatedConcept[], { images = [], questions = [], attempts = [], progress = null, generations = {}, tokensUsed = 0, costUsd = 0 }: RenderOverrides = {}) {
   return render(
@@ -231,7 +231,7 @@ describe("PrepPage generation log", () => {
     const rows = within(log).getAllByRole("row")
     expect(rows).toHaveLength(4)
     expect(rows[1]).toHaveTextContent(`Question · single_choice · easyexecutedgpt-5-nano · $0.50010 in / 5 out${formatDate(CREATED_AT)}`)
-    expect(rows[2]).toHaveTextContent(`Page job · Page 2failedRetrygpt-5-mini · $0.10020 in / 5 out${formatDate(later)}`)
+    expect(rows[2]).toHaveTextContent(`Page job · Page 2failedRetryForce retrygpt-5-mini · $0.10020 in / 5 out${formatDate(later)}`)
     expect(rows[3]).toHaveTextContent("Total$0.60030 in / 10 out")
   })
 })

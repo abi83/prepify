@@ -1,7 +1,7 @@
 import type { Prep, PrepImage, Question, Attempt } from "@prisma/client"
 
 import type { SharedTabData } from "@/components/prep/tabs/sharedTabs"
-import type { JobGeneration, PrepProgress } from "@/repositories/prepStateRepository"
+import type { JobGeneration, JobGenerationDetail, PrepProgress } from "@/repositories/prepStateRepository"
 import type { Page } from "@/types/prep"
 
 /** A page's OCR verdict: recognised, or rejected with a plain-language reason. */
@@ -20,7 +20,7 @@ export interface PrepTabProps extends SharedTabData {
   expectRun: () => void
   pages: PageEntry[]
   images: PrepImage[]
-  generations: Record<string, JobGeneration>
+  generations: Record<string, JobGenerationDetail>
   onTitleReady: (title: string) => void
   onGenerated: (questions: Question[], prep: Prep) => void
 }

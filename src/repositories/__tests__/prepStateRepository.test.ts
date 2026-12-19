@@ -15,7 +15,7 @@ import { getPrepProgress, listConcepts, listJobGenerations, loadJobGenerations, 
 const OWNER = "user-owner"
 
 const addMeta = (jobId: string, wasted = false) => prisma.generationMeta.create({
-  data: { jobId, model: "gpt-5-nano", tier: "flex", promptTokens: 10, cachedTokens: 0, completionTokens: 5, costUsd: 0.001, toolCalls: 0, executionMs: 100, wasted },
+  data: { jobId, step: "build", model: "gpt-5-nano", tier: "flex", promptTokens: 10, cachedTokens: 0, completionTokens: 5, costUsd: 0.001, toolCalls: 0, executionMs: 100, wasted },
 })
 
 beforeEach(async () => {
@@ -221,6 +221,17 @@ describe("prepStateRepository", () => {
       const generations = await loadJobGenerations(prep.id)
 
       expect(generations[job.id]).toMatchObject({ status: "failed", failureReason: "429", updatedAt: failed.updatedAt, calls: [] })
+    })
+
+    it("derives a failed job's steps from its checkpoints", async () => {
+      const prep = await prepRepository.createPrep(OWNER, { title: "P", language: "en" })
+      const job = await createJob(prep.id, { type: "question", questionType: "flashcard", difficulty: "easy" })
+      await prisma.job.update({ where: { id: job.id }, data: { status: "failed", failureReason: "429" } })
+      await prisma.jobCheckpoint.create({ data: { jobId: job.id, key: "mix", output: {} } })
+
+      const { steps } = (await loadJobGenerations(prep.id))[job.id]
+
+      expect(steps.map(s => [ s.key, s.status ])).toEqual([ [ "mix", "done" ], [ "question", "failed" ] ])
     })
 
     it("fails on an unknown job type", async () => {

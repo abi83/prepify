@@ -1,18 +1,19 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import GenerationTab from "@/app/preps/[id]/tabs/GenerationTab"
 import type { PrepTabProps } from "@/app/preps/[id]/tabs/types"
 import { formatDate } from "@/lib/format"
-import type { JobGeneration } from "@/repositories/prepStateRepository"
+import type { JobGenerationDetail } from "@/repositories/prepStateRepository"
 
-const { mockRetryJob, mockRefresh, mockRequestServerRun } = vi.hoisted(() => ({
+const { mockRetryJob, mockForceRetryJob, mockRefresh, mockRequestServerRun } = vi.hoisted(() => ({
   mockRetryJob: vi.fn(),
+  mockForceRetryJob: vi.fn(),
   mockRefresh: vi.fn(),
   mockRequestServerRun: vi.fn(),
 }))
-vi.mock("@/actions/jobs", () => ({ retryJob: mockRetryJob }))
+vi.mock("@/actions/jobs", () => ({ retryJob: mockRetryJob, forceRetryJob: mockForceRetryJob }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mockRefresh }) }))
 vi.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: "u1" } } }) }))
 vi.mock("@/lib/apiKey", () => ({ getApiKey: () => ({ key: "k", model: "m", tier: "flex" }) }))
@@ -26,11 +27,11 @@ vi.mock("@/lib/sampler/clientSampler", () => ({ clientSampler: {} }))
 vi.mock("@/lib/jobs/client/clientExecution", () => ({ runGeneration: vi.fn() }))
 vi.mock("@/app/preps/[id]/GenerationPanel", () => ({ default: () => null }))
 
-const call = { promptTokens: 1, cachedTokens: 0, completionTokens: 1, costUsd: 0.001, executionMs: 1, wasted: false, generatedAt: new Date(0) }
-const gen = (jobId: string, status: JobGeneration["status"], failureReason: string | null): JobGeneration =>
-  ({ jobId, type: "question", status, failureReason, updatedAt: new Date(0), subject: "single_choice · easy", model: "gpt-5-nano", tier: "flex", calls: [ call ] })
+const call = { step: "build", promptTokens: 1, cachedTokens: 0, completionTokens: 1, costUsd: 0.001, executionMs: 1, wasted: false, generatedAt: new Date(0) }
+const gen = (jobId: string, status: JobGenerationDetail["status"], failureReason: string | null): JobGenerationDetail =>
+  ({ jobId, type: "question", status, failureReason, updatedAt: new Date(0), subject: "single_choice · easy", model: "gpt-5-nano", tier: "flex", calls: [ call ], steps: [] })
 
-const renderTab = (generations: Record<string, JobGeneration>) =>
+const renderTab = (generations: Record<string, JobGenerationDetail>) =>
   render(<GenerationTab {...{ prep: { id: "p1" }, questions: [], progress: null, generations, expectRun: vi.fn() } as unknown as PrepTabProps} />)
 
 beforeEach(() => vi.clearAllMocks())
@@ -70,6 +71,51 @@ describe("GenerationTab retry", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }))
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Job a is not failed")
+    expect(mockRequestServerRun).not.toHaveBeenCalled()
+  })
+})
+
+describe("GenerationTab steps and cost", () => {
+  it("shows a failed job's finished and failed steps", () => {
+    const steps = [
+      { key: "mix", label: "Concept mix", done: 1, total: 1, status: "done" as const, costUsd: 0, wastedUsd: 0 },
+      { key: "question", label: "Question", done: 0, total: 1, status: "failed" as const, costUsd: 0.002, wastedUsd: 0 },
+    ]
+    renderTab({ a: { ...gen("a", "failed", "boom"), steps } })
+
+    expect(screen.getByText(/Concept mix/).closest("li")).toHaveAttribute("data-status", "done")
+    expect(screen.getByText(/Question/, { selector: "li" })).toHaveAttribute("data-status", "failed")
+  })
+
+  it("shows wasted cost per job and in the total", () => {
+    renderTab({ a: { ...gen("a", "executed", null), calls: [ { ...call, costUsd: 0.5, wasted: true }, { ...call, costUsd: 0.25 } ] } })
+
+    expect(screen.getAllByText("$0.500 wasted").length).toBeGreaterThan(0)
+  })
+})
+
+describe("GenerationTab force retry", () => {
+  it("asks for confirmation before discarding checkpoints, then force-retries and runs", async () => {
+    renderTab({ a: gen("a", "failed", "boom") })
+
+    await userEvent.click(screen.getByRole("button", { name: "Force retry" }))
+    expect(mockForceRetryJob).not.toHaveBeenCalled()
+    expect(screen.getByText(/finished step is discarded/)).toBeInTheDocument()
+
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Force retry" }))
+
+    await waitFor(() => expect(mockRequestServerRun).toHaveBeenCalledTimes(1))
+    expect(mockForceRetryJob).toHaveBeenCalledExactlyOnceWith("a")
+    expect(mockRetryJob).not.toHaveBeenCalled()
+  })
+
+  it("does nothing when the confirmation is cancelled", async () => {
+    renderTab({ a: gen("a", "failed", "boom") })
+
+    await userEvent.click(screen.getByRole("button", { name: "Force retry" }))
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
+
+    expect(mockForceRetryJob).not.toHaveBeenCalled()
     expect(mockRequestServerRun).not.toHaveBeenCalled()
   })
 })

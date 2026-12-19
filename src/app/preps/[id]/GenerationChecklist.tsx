@@ -19,42 +19,30 @@ export interface ChecklistRowData {
   terminal?: number
 }
 
-const DEFAULT_TITLE_RE = /^Prep #\d+$/
+const PAGE_JOB_LABEL = "Read pages, extract concepts, name the prep"
 
 export function rowsFromProgress(progress: GenerationProgress | null): ChecklistRowData[] {
   const stage = progress?.stage ?? null
-  const ocrDone = stage !== "page"
-  const conceptsDone = stage === "questions" || stage === "done"
-  const namingDone = conceptsDone
-  const questionsDone = stage === "done"
+  const pageJobDone = stage === "questions" || stage === "done"
 
   return [
-    {
-      label: "Recognise pages",
-      status: ocrDone ? "done" : "running",
-      detail: progress?.stage === "page" ? `${progress.done}/${progress.total}` : undefined,
-    },
-    { label: "Extract educational concepts", status: conceptsDone ? "done" : ocrDone ? "running" : "pending" },
-    { label: "Name the prep", status: namingDone ? "done" : ocrDone ? "running" : "pending" },
+    { label: PAGE_JOB_LABEL, status: pageJobDone ? "done" : "running" },
     {
       label: "Craft and validate questions",
-      status: questionsDone ? "done" : stage === "questions" ? "running" : "pending",
+      status: stage === "done" ? "done" : stage === "questions" ? "running" : "pending",
       detail: progress?.stage === "questions" ? `${progress.done}/${progress.total}` : undefined,
     },
   ]
 }
 
-export function rowsFromSummary(s: PrepProgress, prepTitle: string): ChecklistRowData[] {
-  const titled = !DEFAULT_TITLE_RE.test(prepTitle)
+export function rowsFromSummary(s: PrepProgress): ChecklistRowData[] {
   const rows: ChecklistRowData[] = [
     {
-      label: "Recognise pages",
-      status: s.totalPages > 0 && s.ocrPages === s.totalPages ? "done" : "pending",
-      detail: s.totalPages > 0 ? `${s.ocrPages}/${s.totalPages}` : undefined,
+      label: PAGE_JOB_LABEL,
+      status: s.hasConcepts ? "done" : "pending",
+      detail: s.totalPages > 0 ? `${s.ocrPages}/${s.totalPages} pages` : undefined,
       unreadable: s.rejectedPages,
     },
-    { label: "Extract educational concepts", status: s.hasConcepts ? "done" : "pending" },
-    { label: "Name the prep", status: titled ? "done" : "pending" },
     {
       label: "Craft and validate questions",
       status: s.totalQuestions > 0 && s.completedQuestions === s.totalQuestions ? "done" : "pending",
