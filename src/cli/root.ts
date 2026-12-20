@@ -3,7 +3,7 @@ import path from "path"
 import { observedUsageOf } from "@/core/cost"
 import type { Job } from "@/core/job"
 import type { Llm } from "@/core/ports"
-import { planJobs, runJobs, runGeneration, untracked, type GenerationProgress, type RunnerPorts, type RunSelection, type RunSummary } from "@/lib/jobs/generation"
+import { planJobs, runJobs, runGeneration, untracked, type GenerationProgress, type GenerationSummary, type RunnerPorts, type RunSelection, type RunSummary } from "@/lib/jobs/generation"
 import { AzureLlm, type AzureConnection } from "@/lib/llm/azureLlm"
 import { GeminiLlm } from "@/lib/llm/geminiLlm"
 import { OpenAiLlm } from "@/lib/llm/openAiLlm"
@@ -144,9 +144,9 @@ export async function cliStatus(prepDir: string): Promise<string> {
   return formatStatus(await createFilePrep(prepDir).readStoredJobs())
 }
 
-/** Runs the whole pipeline: OCR, then everything else the target needs. */
-export async function runCli(options: CliOptions): Promise<void> {
+/** Runs the whole pipeline: OCR, then everything else the target needs. The summary lists question jobs left `failed`. */
+export async function runCli(options: CliOptions): Promise<GenerationSummary> {
   const { config } = options
   const { ports, params } = await createCliRoot(options)
-  await runGeneration(ports, { ...params, config: executionConfig(config), target: config.target })
+  return runGeneration(ports, { ...params, config: executionConfig(config), target: config.target })
 }

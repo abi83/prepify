@@ -2,11 +2,6 @@ import type { StepMeta } from "./cost"
 import { MAX_JOB_ATTEMPTS, type ExecutionConfig, type Job, type JobOutcome, type JobStatus, type QuestionSpec } from "./job"
 import type { Store } from "./ports"
 
-export function supersede(job: Job): Job {
-  if (job.status !== "failed") throw new Error(`Job ${job.id} is ${job.status}, not failed`)
-  return { id: job.id, type: job.type, status: "superseded", inputIds: job.inputIds, config: job.config, question: job.question, output: null, failureReason: job.failureReason }
-}
-
 /** A step's persisted result. */
 export interface StoredCheckpoint {
   output: unknown
@@ -15,7 +10,7 @@ export interface StoredCheckpoint {
 
 /** Checkpoints can be written or dropped until the job is done. */
 export function assertCheckpointable(job: Job): void {
-  if (job.status === "executed" || job.status === "superseded") throw new Error(`Job ${job.id} is ${job.status}; its checkpoints are frozen`)
+  if (job.status === "executed") throw new Error(`Job ${job.id} is ${job.status}; its checkpoints are frozen`)
 }
 
 export function outputsOf(checkpoints: Record<string, StoredCheckpoint>): Record<string, unknown> {
@@ -91,7 +86,7 @@ export function createInMemoryStore(): Store {
       const job = jobs.get(jobId)
       if (!job) throw new Error(`Unknown job "${jobId}"`)
       const saved = checkpoints.get(jobId) ?? {}
-      if (key in saved || job.status === "executed" || job.status === "superseded") return false
+      if (key in saved || job.status === "executed") return false
       checkpoints.set(jobId, { ...saved, [key]: { output, metas } })
       return true
     },
@@ -101,12 +96,6 @@ export function createInMemoryStore(): Store {
       if (!job) throw new Error(`Unknown job "${jobId}"`)
       assertCheckpointable(job)
       checkpoints.delete(jobId)
-    },
-
-    async supersedeJob(_actorId: string, jobId: string): Promise<void> {
-      const job = jobs.get(jobId)
-      if (!job) throw new Error(`Unknown job "${jobId}"`)
-      jobs.set(jobId, supersede(job))
     },
   }
 }

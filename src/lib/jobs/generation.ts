@@ -5,7 +5,7 @@ import type { ListUnfinishedJobs, Ports } from "@/core/ports"
 import type { JobDefinition } from "@/core/runJob"
 import { PAGE_JOB_TYPE, QUESTION_JOB_TYPE, type JobStage } from "@/types/jobTypes"
 
-import { createJobs, executeJobs, executePrep, type ExecutionDeps, type JobResult, type RunDeps, type RunParams } from "./execution"
+import { createJobs, executeJobs, executePrep, type ExecutionDeps, type FailedJob, type JobResult, type RunDeps, type RunParams } from "./execution"
 import { createLlmConceptMerger, createPageJobDefinition } from "./pageJob"
 import { createQuestionJobDefinition } from "./questionJob"
 
@@ -123,10 +123,15 @@ export interface RunSummary {
   skipped: string[]
 }
 
+export interface GenerationSummary {
+  /** Question jobs still `failed` after their last in-place round. */
+  failed: FailedJob[]
+}
+
 async function requireUnfinished(store: RunnerPorts["store"], actorId: string, jobId: string): Promise<Job> {
   const job = await store.getJob(actorId, jobId)
   if (!job) throw new Error(`Unknown job "${jobId}"`)
-  if (job.status === "executed" || job.status === "running" || job.status === "superseded") throw new Error(`Job "${jobId}" is ${job.status}`)
+  if (job.status === "executed" || job.status === "running") throw new Error(`Job "${jobId}" is ${job.status}`)
   return job
 }
 
@@ -164,15 +169,16 @@ async function createAdditionalQuestionJobs(ports: RunnerPorts, { actorId, prepI
 
 /**
  * Re-executes the prep's `created`/`failed` jobs, then plans and runs whatever is still
- * missing to reach `target`. Failed question jobs are replaced with fresh tasks, up to 2x the requested jobs per class. With `target.additionalQuestions`, resumes nothing: it adds that
+ * missing to reach `target`. Failed question jobs are retried in place for a few rounds; those still failing are reported in the summary. With `target.additionalQuestions`, resumes nothing: it adds that
  * many questions (throwing while jobs are unfinished).
  */
-export async function runGeneration(ports: RunnerPorts, options: GenerationParams): Promise<void> {
+export async function runGeneration(ports: RunnerPorts, options: GenerationParams): Promise<GenerationSummary> {
   const { config, target: requested, ...rest } = options
   const { additionalQuestions, ...target } = requested
   const { actorId, prepId } = options
   const { deps, params } = createRunner(ports, rest)
   const jobs = additionalQuestions === undefined ? await ports.listUnfinishedJobs(actorId, prepId) : await createAdditionalQuestionJobs(ports, options)
-  await executePrep(deps, { ...params, prepId, config, target }, { jobs })
+  const failed = await executePrep(deps, { ...params, prepId, config, target }, { jobs })
   options.onProgress({ stage: "done" })
+  return { failed }
 }
